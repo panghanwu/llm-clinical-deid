@@ -1,0 +1,58 @@
+# De-identification reference, aligned with HIPAA Safe Harbor (45 CFR 164.514(b)(2))
+# Extraction (key/description) is decoupled from handling (action), see deid.py.
+#
+# Actions:
+#   mask     replace with placeholder (default)
+#   age_cap  keep ages below `cap` verbatim, replace the rest with placeholder
+
+version: 2.0
+
+categories:
+  # HIPAA #1 (patient)
+  - key: NAME_PATIENT
+    placeholder: "[NAME_PATIENT]"
+    description: "Patient's personal name"
+    action: mask
+
+  # Not required by HIPAA; masked per internal policy
+  - key: NAME_CLINICIAN
+    placeholder: "[NAME_CLINICIAN]"
+    description: "Any clinical staff name (attending physician, performing physician, assistant, resident, nurse, etc.)"
+    action: mask
+
+  # HIPAA #1 (relatives, household members, employers)
+  - key: NAME_OTHER
+    placeholder: "[NAME_OTHER]"
+    description: "Any other personal name (relative, household member, caregiver, third party), or the name of the employer or workplace of the patient, relatives, or household members (company, school, organization); generic job or industry descriptions are not included"
+    action: mask
+
+  # HIPAA #4, #5, #6, #14, #15
+  - key: CONTACT
+    placeholder: "[CONTACT]"
+    description: "Any contact or online information (phone, fax, email, URL, IP address, social media account) — not distinguished by type"
+    action: mask
+
+  # HIPAA #3 (dates); Safe Harbor removes all date elements except year
+  - key: DATE
+    placeholder: "[DATE]"
+    description: "Any date element more specific than year related to the patient (birth, admission, discharge, visit, exam, procedure, death, etc.), including year-month, month-day, or month-only expressions; year-only values are not included"
+    action: mask
+
+  # HIPAA #3 (ages over 89)
+  - key: AGE
+    placeholder: "[AGE_90+]"
+    description: "Age of any person mentioned in the notes"
+    action: age_cap
+    cap: 90
+
+  # HIPAA #2; stricter than HIPAA (city/county also masked) per internal policy
+  - key: LOCATION
+    placeholder: "[LOCATION]"
+    description: "Geographic subdivision smaller than country (address, street, district, city, county, zip code)"
+    action: mask
+
+  # HIPAA #7–#13, #18
+  - key: ID
+    placeholder: "[ID]"
+    description: "Any identifying number or code (national ID, resident certificate, MRN, NHI card number, health plan ID, account number, certificate/license number, vehicle license plate, vehicle or device serial, etc.)"
+    action: mask
