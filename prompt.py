@@ -1,6 +1,7 @@
-import yaml
 from pydantic import BaseModel, Field
 from typing import Literal
+
+from masks import CATEGORIES
 
 
 PROMPT = """
@@ -23,20 +24,15 @@ You are a de-identification assistant for clinical notes. Find all text spans be
 """.strip()
 
 
-def load_schema(path: str = 'schema.yaml') -> list:
-    with open(path, encoding='utf-8') as f:
-        data = yaml.safe_load(f)
-    return data['categories']
-
-def cook_system_prompt(schema: list) -> str:
-    pii = '\n'.join(f'- {c["key"]}: {c["description"]}' for c in schema)
+def cook_system_prompt() -> str:
+    pii = '\n'.join(f'- {c["key"]}: {c["description"]}' for c in CATEGORIES)
     return PROMPT.format(categories=pii)
 
 def cook_user_prompt(note_text: str) -> str:
     return f'請找出以下病歷中的所有個資：\n\n{note_text}'
 
-def cook_pii_model(schema: list):
-    keys = tuple(c['key'] for c in schema)
+def cook_pii_model():
+    keys = tuple(c['key'] for c in CATEGORIES)
     Category = Literal[keys]
 
     class PII(BaseModel):

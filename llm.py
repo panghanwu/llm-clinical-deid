@@ -5,6 +5,8 @@ os.environ.setdefault('LITELLM_LOCAL_MODEL_COST_MAP', 'True')
 
 import litellm
 
+litellm.suppress_debug_info = True  # errors are reported by run.py; the help banner would break the progress bar
+
 from deid import Span
 from prompt import cook_user_prompt
 

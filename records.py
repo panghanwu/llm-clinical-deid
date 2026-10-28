@@ -15,7 +15,7 @@ def iter_batches(
     batch_size: int = 64,
 ) -> Iterator[pa.Table]:
     """
-    Stream any supported source as tables with columns: record_id, text, *keep_columns.
+    Stream any supported source as tables with columns: record_id, text, keep:<name> for each keep column.
     Text is stripped; record_id falls back to file path (txt) or row index (csv/parquet).
     """
     path = Path(path)
@@ -48,6 +48,21 @@ def iter_batches(
         text = pa.array([(t or '').strip() for t in table[text_column].to_pylist()], pa.string())
         yield pa.table(
             [record_id, text, *(table[c] for c in keep_columns)],
-            names=['record_id', 'text', *keep_columns],
+            names=['record_id', 'text', *(f'keep:{c}' for c in keep_columns)],  # prefixed so an input column named text or record_id can be kept
         )
         offset += n
+
+
+def count_records(path: Path, text_column: str = 'text', encoding: str = 'utf-8') -> int:
+    """Number of records iter_batches yields; a CSV is read once, other sources are near free."""
+    path = Path(path)
+    if path.is_dir():
+        return sum(1 for _ in path.rglob('*.txt'))
+    if path.suffix == '.txt':
+        return 1
+    if path.suffix == '.csv':
+        # Parsed, not line-counted, since quoted fields may span lines
+        return sum(len(df) for df in pd.read_csv(path, usecols=[text_column], dtype=str, encoding=encoding, chunksize=100_000))
+    if path.suffix == '.parquet':
+        return pq.ParquetFile(path).metadata.num_rows
+    raise ValueError(f'Unsupported input: {path}')
