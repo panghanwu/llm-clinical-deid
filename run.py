@@ -39,8 +39,8 @@ class Args:
     """Extra input columns copied to output (ignored with --masked-only)."""
     encoding: str = 'utf-8'
     """Input text encoding (e.g. cp950 for CSV)."""
-    model: str = 'gpt-oss-120b'
-    """model_name in the LiteLLM proxy config."""
+    model: str = os.environ.get('MODEL_NAME', 'gpt-oss-120b')
+    """model_name in the LiteLLM proxy config; defaults to MODEL_NAME from the project .env or the shell."""
     litellm_host: str = os.environ.get('LITELLM_HOST', 'http://127.0.0.1:4000')
     """LiteLLM proxy URL; defaults to LITELLM_HOST from the project .env or the shell."""
     litellm_api_key: str | None = None  # None so --help never prints the key

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Send one chat request through the LiteLLM proxy; reads LITELLM_HOST and LITELLM_API_KEY from the project .env
-# Usage: ./ping_litellm.sh [model] [greeting]
+# Send one chat request through the LiteLLM proxy; reads LITELLM_HOST, LITELLM_API_KEY and MODEL_NAME from the project .env
+# Usage: ./ping_litellm.sh [model] [greeting]  (model defaults to MODEL_NAME)
 set -euo pipefail
 cd "$(dirname "$0")"
 set -a; source .env; set +a
 
-MODEL=${1:-gpt-oss-120b}
+MODEL=${1:-${MODEL_NAME:-gpt-oss-120b}}
 GREETING=${2:-'Hello, anyone here?'}
 
 # Build the JSON body in Python so quotes in the greeting are escaped properly

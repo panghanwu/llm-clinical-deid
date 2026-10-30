@@ -29,7 +29,7 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-接著在 `.env` 填入 `LITELLM_API_KEY`。`run.py` 會從 `.env`（已列入 `.gitignore`）讀取 `LITELLM_HOST`（預設 `http://127.0.0.1:4000`）與 `LITELLM_API_KEY`；shell 中已設定的環境變數優先，`--litellm-host`、`--litellm-api-key` 又優先於兩者。
+接著在 `.env` 填入 `LITELLM_API_KEY`，並把 `MODEL_NAME` 改成該 proxy 上的模型名稱。`run.py` 會從 `.env`（已列入 `.gitignore`）讀取 `LITELLM_HOST`（預設 `http://127.0.0.1:4000`）、`LITELLM_API_KEY` 與 `MODEL_NAME`（預設 `gpt-oss-120b`）；shell 中已設定的環境變數優先，`--litellm-host`、`--litellm-api-key`、`--model` 又優先於兩者。
 
 ## 模型伺服器
 
@@ -44,7 +44,7 @@ curl -sf http://127.0.0.1:8000/health && echo 'vLLM ok'
 curl -s http://127.0.0.1:4000/health/liveliness
 ```
 
-在其他機器上執行時，可以用 `ping_litellm.sh` 確認連得到 proxy、key 正確且模型會回話。它會讀 `.env` 的 `LITELLM_HOST` 與 `LITELLM_API_KEY`，兩個參數都可省略，預設為 `gpt-oss-120b` 與 `Hello, anyone here?`：
+在其他機器上執行時，可以用 `ping_litellm.sh` 確認連得到 proxy、key 正確且模型會回話。它會讀 `.env` 的 `LITELLM_HOST`、`LITELLM_API_KEY` 與 `MODEL_NAME`，兩個參數都可省略，預設為 `MODEL_NAME` 與 `Hello, anyone here?`：
 
 ```bash
 ./ping_litellm.sh gpt-oss-120b '你好，有人在嗎？'
@@ -85,7 +85,7 @@ python run.py --input data/notes/ --mode template
 | `--id-column` | 列號 | 作為 `record_id` 的欄位；`.txt` 輸入則用檔案路徑 |
 | `--keep-columns` | 無 | 原樣複製到輸出的輸入欄位，沿用原名稱 |
 | `--encoding` | `utf-8` | 輸入編碼，例如 `cp950` |
-| `--model` | `gpt-oss-120b` | LiteLLM proxy 設定檔中的 `model_name` |
+| `--model` | `.env` 的 `MODEL_NAME` | LiteLLM proxy 設定檔中的 `model_name` |
 | `--reasoning-effort` | `low` | `low`、`medium` 或 `high` |
 | `--workers` | `8` | 同時發出的 LLM 請求數 |
 | `--timeout` | `300` | 每次請求的秒數上限；client 會再重試兩次，仍逾時則該筆記為錯誤 |
