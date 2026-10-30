@@ -15,4 +15,4 @@ curl -sS --max-time 120 "$LITELLM_HOST/v1/chat/completions" \
   -H "Authorization: Bearer $LITELLM_API_KEY" \
   -H 'Content-Type: application/json' \
   -d "$payload" \
-  | python3 -c 'import json, sys; r = json.load(sys.stdin); print(r["choices"][0]["message"]["content"] if "choices" in r else r)'
+  | python3 -c 'import json, sys; r = json.load(sys.stdin); print("From " + sys.argv[1] + ": " + r["choices"][0]["message"]["content"] if "choices" in r else r)' "$MODEL"
