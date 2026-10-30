@@ -14,7 +14,7 @@ import tyro
 from dotenv import load_dotenv
 from tqdm import tqdm
 
-from deid import apply_rules, masked_ratio, prefilter
+from deid import apply_rules, masked_ratio, prefilter, split_text
 from hashing import hash_text
 from llm import extract_spans
 from prompt import cook_pii_model, cook_system_prompt
@@ -48,6 +48,8 @@ class Args:
     reasoning_effort: Literal['low', 'medium', 'high'] | None = 'low'
     timeout: float = 300
     """Seconds per LLM request attempt (the client retries twice); records still timing out get an error."""
+    max_chars: int = 8000
+    """Longer texts go to the LLM in overlapping segments; spans from all segments are masked across the whole text."""
     workers: int = 8
     """Concurrent LLM requests."""
     batch_size: int = 64
@@ -93,6 +95,15 @@ extract = partial(
 )
 
 
+def extract_segments(text: str) -> list:
+    # Segments run one after another; the first category found for a span text wins
+    spans = {}
+    for segment in split_text(text, args.max_chars):
+        for s in extract(segment):
+            spans.setdefault(s.text, s)
+    return list(spans.values())
+
+
 def process(text: str) -> dict:
     start = time.perf_counter()
     h = hash_text(text)
@@ -103,7 +114,7 @@ def process(text: str) -> dict:
         try:
             template_spans = prefilter(text) if args.mode != 'llm' else None
             base = apply_rules(text, template_spans) if args.mode == 'premask' else text
-            llm_spans = extract(base) if use_llm else None
+            llm_spans = extract_segments(base) if use_llm else None
             to_apply = llm_spans if args.mode == 'premask' else (template_spans or []) + (llm_spans or [])
             row.update(
                 masked_text=apply_rules(base, to_apply),

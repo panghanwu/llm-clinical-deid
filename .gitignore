@@ -1,5 +1,7 @@
 data/
 .env
 # Outputs keep raw PII in *_spans columns
+runs/
 *.parquet
 __pycache__/
+_note.txt

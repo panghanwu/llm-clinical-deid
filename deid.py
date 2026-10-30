@@ -76,6 +76,18 @@ def apply_rules(text: str, spans: list[Span]) -> str:
     pattern = re.compile('|'.join(re.escape(k) for k in sorted(replacements, key=len, reverse=True)))
     return pattern.sub(lambda m: replacements[m.group()], text)
 
+def split_text(text: str, max_chars: int, overlap: int = 200) -> list[str]:
+    # Segments of at most max_chars, cut at a line break in the second half when there is one;
+    # consecutive segments overlap so a value cut at a boundary is still seen whole
+    segments, start = [], 0
+    while len(text) - start > max_chars:
+        end = start + max_chars
+        cut = text.rfind('\n', start + max_chars // 2, end)
+        end = cut + 1 if cut != -1 else end
+        segments.append(text[start:end])
+        start = end - overlap
+    return segments + [text[start:]]
+
 def masked_ratio(source: str, masked: str) -> float:
     # Share of source characters replaced by placeholders (0.0-1.0); ages kept by age_cap count as unmasked
     if not source:

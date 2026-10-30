@@ -1,6 +1,6 @@
 import pytest
 
-from deid import Span, apply_rules, compile_rules, masked_ratio, prefilter
+from deid import Span, apply_rules, compile_rules, masked_ratio, prefilter, split_text
 from masks import FRAGMENTS
 
 # All names and numbers below are synthetic
@@ -93,3 +93,20 @@ def test_compile_rejects_typos(category):
 ])
 def test_masked_ratio(text, spans, expected):
     assert masked_ratio(text, apply_rules(text, spans)) == expected
+
+
+def test_split_text_short():
+    assert split_text('短文', max_chars=100) == ['短文']
+
+
+def test_split_text_long():
+    text = 'a' * 95 + '王小明' + 'b' * 300
+    segments = split_text(text, max_chars=100, overlap=10)
+    assert all(len(s) <= 100 for s in segments)
+    assert any('王小明' in s for s in segments)  # cut at 100 but caught by the overlap
+    assert segments[-1].endswith('b')
+
+
+def test_split_text_prefers_line_breaks():
+    text = 'x' * 70 + '\n' + 'y' * 70
+    assert split_text(text, max_chars=100, overlap=10)[0] == 'x' * 70 + '\n'
