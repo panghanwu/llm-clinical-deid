@@ -18,6 +18,7 @@
 | `records.py` | 分批串流讀取 `.txt`、資料夾、`.csv`、`.parquet` 輸入 |
 | `hashing.py` | `hash_text()`，以及產生 `record_id` 與 `source_sha256` 對照表的命令列工具 |
 | `test_deid.py` | 規則、替換、分段與 `masked_ratio` 的測試 |
+| `ping_litellm.sh` | 送一則訊息給 LiteLLM proxy，確認連線、key 與模型都正常 |
 
 ## 安裝
 
@@ -41,6 +42,12 @@ cp .env.example .env
 ```bash
 curl -sf http://127.0.0.1:8000/health && echo 'vLLM ok'
 curl -s http://127.0.0.1:4000/health/liveliness
+```
+
+在其他機器上執行時，可以用 `ping_litellm.sh` 確認連得到 proxy、key 正確且模型會回話。它會讀 `.env` 的 `LITELLM_HOST` 與 `LITELLM_API_KEY`，兩個參數都可省略，預設為 `gpt-oss-120b` 與 `Hello, anyone here?`：
+
+```bash
+./ping_litellm.sh gpt-oss-120b '你好，有人在嗎？'
 ```
 
 ## 執行
