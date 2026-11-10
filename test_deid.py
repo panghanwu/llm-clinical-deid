@@ -107,6 +107,12 @@ def test_split_text_long():
     assert segments[-1].endswith('b')
 
 
+def test_split_text_rejects_overlap_too_large():
+    # Would never advance; used to loop forever
+    with pytest.raises(ValueError):
+        split_text('a' * 1000, max_chars=300, overlap=200)
+
+
 def test_split_text_prefers_line_breaks():
     text = 'x' * 70 + '\n' + 'y' * 70
     assert split_text(text, max_chars=100, overlap=10)[0] == 'x' * 70 + '\n'

@@ -8,7 +8,7 @@ import litellm
 litellm.suppress_debug_info = True  # errors are reported by run.py; the help banner would break the progress bar
 
 from deid import Span
-from prompt import cook_user_prompt
+from prompt import cook_user_prompt, parse_spans
 
 
 def extract_spans(
@@ -34,5 +34,4 @@ def extract_spans(
         response_format=output_model,
         **kwargs,
     )
-    output = output_model.model_validate_json(response.choices[0].message.content)
-    return [Span(p.text, p.category) for p in output.spans]
+    return parse_spans(response.choices[0].message.content, output_model)

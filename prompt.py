@@ -1,6 +1,7 @@
 from pydantic import BaseModel, Field
 from typing import Literal
 
+from deid import Span
 from masks import CATEGORIES
 
 
@@ -45,3 +46,8 @@ def cook_pii_model():
         spans: list[PII] = Field(description='All PII spans found in the input notes; empty if none.')
 
     return Output
+
+def parse_spans(content: str, output_model) -> list[Span]:
+    # Validates the model's JSON answer against cook_pii_model(); raises on malformed or off-schema output
+    output = output_model.model_validate_json(content)
+    return [Span(p.text, p.category) for p in output.spans]

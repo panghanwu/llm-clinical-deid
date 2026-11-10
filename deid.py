@@ -79,6 +79,9 @@ def apply_rules(text: str, spans: list[Span]) -> str:
 def split_text(text: str, max_chars: int, overlap: int = 200) -> list[str]:
     # Segments of at most max_chars, cut at a line break in the second half when there is one;
     # consecutive segments overlap so a value cut at a boundary is still seen whole
+    if len(text) > max_chars and max_chars // 2 <= overlap:
+        # A cut may land at max_chars // 2, so the next segment would not start any later
+        raise ValueError(f'max_chars ({max_chars}) must be more than twice the overlap ({overlap})')
     segments, start = [], 0
     while len(text) - start > max_chars:
         end = start + max_chars
