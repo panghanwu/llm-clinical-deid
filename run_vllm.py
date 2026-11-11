@@ -76,7 +76,7 @@ class Args:
 # Settings that change the content or boundaries of the parts; a resumed run must match them
 RESUME_KEYS = (
     'input', 'mode', 'text_column', 'id_column', 'keep_columns', 'encoding', 'model', 'reasoning_effort',
-    'chat_template_kwargs', 'reasoning_parser', 'max_tokens', 'max_chars', 'chunk_size', 'masked_only',
+    'chat_template_kwargs', 'reasoning_parser', 'max_model_len', 'max_tokens', 'max_chars', 'chunk_size', 'masked_only',
 )
 GPT_OSS_PARSER = 'openai_gptoss'
 
@@ -146,9 +146,7 @@ class Extractor:
 
         # Prompts longer than the context fail the whole llm.chat call, so they are screened out beforehand
         self.tokenizer = self.llm.get_tokenizer()
-        self.prompt_budget = args.max_model_len - len(self.tokenizer.apply_chat_template(
-            self.conversation(''), tokenize=True, add_generation_prompt=True, **self.template_kwargs,
-        ))
+        self.max_model_len = args.max_model_len
 
     def close(self) -> None:
         # Stop the engine process explicitly; left to interpreter exit, vLLM reports it as an unexpected exit
@@ -158,6 +156,12 @@ class Extractor:
 
     def conversation(self, text: str) -> list[dict]:
         return [{'role': 'system', 'content': self.sys_prompt}, {'role': 'user', 'content': cook_user_prompt(text)}]
+
+    def prompt_tokens(self, text: str) -> int:
+        # Counted the way LLM.chat builds the prompt: template rendered to text, then tokenized without extra special tokens.
+        # The whole prompt, since text and template tokenized apart need not add up to it
+        prompt = self.tokenizer.apply_chat_template(self.conversation(text), tokenize=False, add_generation_prompt=True, **self.template_kwargs)
+        return len(self.tokenizer.encode(prompt, add_special_tokens=False))
 
     def answer(self, output: str) -> str:
         # The JSON part of the output, without reasoning or end markers
@@ -172,9 +176,9 @@ class Extractor:
         results: list = [None] * len(inputs)
         todo = []
         for i, text in enumerate(inputs):
-            n = len(self.tokenizer.encode(text, add_special_tokens=False))
-            if n >= self.prompt_budget:
-                results[i] = f'PromptTooLong: about {n} text tokens, {self.prompt_budget} fit in max_model_len'
+            n = self.prompt_tokens(text)
+            if n >= self.max_model_len:  # no room left for a single output token
+                results[i] = f'PromptTooLong: {n} prompt tokens, max_model_len {self.max_model_len}'
             else:
                 todo.append(i)
         if todo:
@@ -182,7 +186,11 @@ class Extractor:
             for i, o in zip(todo, outputs):
                 c = o.outputs[0]
                 if c.finish_reason == 'length':
-                    results[i] = f'TruncatedOutput: reached max_tokens ({len(c.token_ids)} tokens)'
+                    # Either limit can end the output; the prompt length tells which
+                    results[i] = (
+                        f'TruncatedOutput: {len(c.token_ids)} output tokens after a {len(o.prompt_token_ids)}-token prompt'
+                        f' (max_tokens {self.sampling.max_tokens}, max_model_len {self.max_model_len})'
+                    )
                     continue
                 try:
                     results[i] = parse_spans(self.answer(c.text), self.output_model)
@@ -281,6 +289,29 @@ def open_output(args: Args) -> Path:
     return out_dir
 
 
+def feed(chunks: Iterator[tuple[int, pa.Table]], tasks, results, n_workers: int, stopping: threading.Event) -> None:
+    # Workers take the next chunk when free; the bounded queue keeps input reading just ahead of them
+    def put(item) -> bool:
+        while not stopping.is_set():
+            try:
+                tasks.put(item, timeout=1)
+                return True
+            except queue.Full:
+                pass
+        return False
+
+    try:
+        for item in chunks:
+            if not put(item):
+                return
+    except Exception as e:
+        # Otherwise the workers would wait for tasks forever and the run would never end
+        results.put(('input_error', None, describe_error(e)))
+        return
+    for _ in range(n_workers):
+        put(None)
+
+
 def worker(rank: int, gpus: str, args: Args, out_dir: Path, tasks, results) -> None:
     # Own process group, so the parent can stop this worker together with vLLM's engine processes
     os.setpgrp()
@@ -333,6 +364,11 @@ if __name__ == '__main__':
     gpu_ids = visible.split(',') if visible else [str(i) for i in range(n_gpus)]
     if args.data_parallel > 1 and len(gpu_ids) < n_gpus:
         raise SystemExit(f'{args.data_parallel} replicas × {args.tensor_parallel_size} GPUs need {n_gpus} GPUs; CUDA_VISIBLE_DEVICES lists {len(gpu_ids)}')
+    try:
+        # Read the first record now, so a mistyped column or a wrong encoding stops the run before the model loads
+        next(iter_batches(args.input, args.text_column, args.id_column, args.keep_columns, args.encoding, 1), None)
+    except Exception as e:
+        raise SystemExit(f'cannot read {args.input}: {describe_error(e)}')
 
     check_model(args.model)
     out_dir = open_output(args)
@@ -342,20 +378,16 @@ if __name__ == '__main__':
     print(f'mode    {args.mode} · {args.model}' + (f' · {args.reasoning_parser}' if args.reasoning_parser else ''))
     print(f'replicas {args.data_parallel} × {args.tensor_parallel_size} GPU · chunk {args.chunk_size:,}', flush=True)
 
+    # Parts from earlier runs, counted up front rather than by the feeder thread as it skips them
+    finished = {int(p.stem.removeprefix('part-')): pq.read_metadata(p).num_rows for p in out_dir.glob('part-*.parquet')}
+    n_resumed = sum(finished.values())
     tally = Tally()
-    n_resumed = 0
-    bar = tqdm(total=n_records, unit='rec', dynamic_ncols=True, disable=args.tqdm_off)
+    bar = tqdm(total=n_records, initial=n_resumed, unit='rec', dynamic_ncols=True, disable=args.tqdm_off)
     log = tqdm.write if not args.tqdm_off else lambda m: print(m, flush=True)
 
     def pending() -> Iterator[tuple[int, pa.Table]]:
-        global n_resumed
         chunks = rechunk(iter_batches(args.input, args.text_column, args.id_column, args.keep_columns, args.encoding, min(args.chunk_size, 4096)), args.chunk_size)
-        for k, batch in enumerate(chunks):
-            if part_path(out_dir, k).exists():
-                n_resumed += batch.num_rows
-                bar.update(batch.num_rows)
-                continue
-            yield k, batch
+        return ((k, batch) for k, batch in enumerate(chunks) if k not in finished)
 
     def report(t: Tally) -> None:
         tally.add(t)
@@ -395,24 +427,7 @@ if __name__ == '__main__':
             for p in procs:
                 p.start()
 
-            def put(item) -> bool:
-                while not stopping.is_set():
-                    try:
-                        tasks.put(item, timeout=1)
-                        return True
-                    except queue.Full:
-                        pass
-                return False
-
-            def feed() -> None:
-                # Workers take the next chunk when free; the bounded queue keeps input reading just ahead of them
-                for item in pending():
-                    if not put(item):
-                        return
-                for _ in procs:
-                    put(None)
-
-            threading.Thread(target=feed, daemon=True).start()
+            threading.Thread(target=feed, args=(pending(), tasks, results, len(procs), stopping), daemon=True).start()
             alive = set(range(args.data_parallel))
             while alive:
                 try:
@@ -423,6 +438,8 @@ if __name__ == '__main__':
                     continue
                 if kind == 'fatal':
                     raise RuntimeError(f'worker {rank}: {payload}')
+                if kind == 'input_error':
+                    raise RuntimeError(f'reading input: {payload}')
                 if kind == 'ready':
                     log(f'worker {rank} ready (GPU {worker_gpus[rank]})')
                 elif kind == 'done':

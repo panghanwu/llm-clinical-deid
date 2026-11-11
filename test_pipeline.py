@@ -1,9 +1,14 @@
+import queue
+import threading
+from types import SimpleNamespace
+
 import pyarrow as pa
 import pytest
 
 from deid import Span
 from pipeline import Tally, finish, merge_segments, prepare
-from run_vllm import harmony_final, rechunk
+from prompt import cook_pii_model
+from run_vllm import Extractor, feed, harmony_final, rechunk
 
 # All names and numbers below are synthetic; no test calls an LLM
 
@@ -78,6 +83,79 @@ def test_rechunk_ignores_input_batch_sizes():
     chunks = list(rechunk(iter(batches), 4))
     assert [c.num_rows for c in chunks] == [4, 4, 4, 1]
     assert [v for c in chunks for v in c['x'].to_pylist()] == list(range(13))
+
+
+class FakeTokenizer:
+    # One token per character of the rendered prompt
+    def apply_chat_template(self, conversation, tokenize, add_generation_prompt, **kwargs):
+        assert not tokenize
+        return ''.join(m['content'] for m in conversation) + '<gen>'
+
+    def encode(self, text, add_special_tokens):
+        return list(text)
+
+
+class FakeLLM:
+    # Replies by note text; records which notes reached llm.chat
+    def __init__(self, replies: dict[str, tuple[str, str]]):
+        self.replies, self.seen = replies, []
+
+    def chat(self, conversations, sampling, use_tqdm, chat_template_kwargs):
+        outputs = []
+        for c in conversations:
+            note = c[-1]['content'].split('\n\n', 1)[1]
+            self.seen.append(note)
+            text, finish_reason = self.replies[note]
+            outputs.append(SimpleNamespace(prompt_token_ids=[0] * 7, outputs=[SimpleNamespace(text=text, finish_reason=finish_reason, token_ids=[0] * 3)]))
+        return outputs
+
+
+def fake_extractor(replies: dict[str, tuple[str, str]]) -> Extractor:
+    ex = Extractor.__new__(Extractor)  # skips loading a model
+    ex.output_model, ex.sys_prompt, ex.template_kwargs = cook_pii_model(), 'sys', {}
+    ex.tokenizer, ex.llm, ex.harmony, ex.reasoner = FakeTokenizer(), FakeLLM(replies), False, None
+    ex.sampling = SimpleNamespace(max_tokens=3)
+    return ex
+
+
+def test_extractor_screens_long_prompts():
+    ok = '{"spans": [{"text": "王小明", "category": "NAME_PATIENT"}]}'
+    ex = fake_extractor({'x' * 9: (ok, 'stop'), 'cut': ('{"spans": [', 'length'), 'bad': ('{"spans": 1}', 'stop')})
+    ex.max_model_len = ex.prompt_tokens('x' * 10)  # 10 x's leave no room for output, 9 do
+    results = ex(['x' * 9, 'x' * 10, 'cut', 'bad'])
+    assert ex.llm.seen == ['x' * 9, 'cut', 'bad']  # one long prompt must not fail the whole llm.chat call
+    assert results[0] == [PATIENT]
+    assert results[1].startswith('PromptTooLong')
+    assert results[2] == f'TruncatedOutput: 3 output tokens after a 7-token prompt (max_tokens 3, max_model_len {ex.max_model_len})'
+    assert results[3].startswith('ValidationError')
+
+
+def test_feed_ends_with_one_marker_per_worker():
+    tasks, results = queue.Queue(), queue.Queue()
+    feed(iter([(0, 'a'), (1, 'b')]), tasks, results, n_workers=3, stopping=threading.Event())
+    assert [tasks.get_nowait() for _ in range(5)] == [(0, 'a'), (1, 'b'), None, None, None]
+    assert results.empty()
+
+
+def test_feed_reports_input_errors():
+    # Used to end the feeder thread silently, leaving the workers waiting forever
+    def chunks():
+        yield 0, 'a'
+        raise UnicodeDecodeError('utf-8', b'\xa4', 0, 1, 'invalid start byte')
+
+    tasks, results = queue.Queue(), queue.Queue()
+    feed(chunks(), tasks, results, n_workers=2, stopping=threading.Event())
+    assert tasks.get_nowait() == (0, 'a') and tasks.empty()  # no end markers; the main process stops the workers
+    kind, _, message = results.get_nowait()
+    assert kind == 'input_error' and message.startswith('UnicodeDecodeError')
+
+
+def test_feed_gives_up_when_stopping():
+    stopping = threading.Event()
+    stopping.set()
+    tasks = queue.Queue(maxsize=1)
+    feed(iter([(0, 'a')]), tasks, queue.Queue(), n_workers=1, stopping=stopping)  # returns rather than waiting on the queue
+    assert tasks.empty()
 
 
 @pytest.mark.parametrize('output', [
