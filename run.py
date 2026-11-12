@@ -68,10 +68,11 @@ api_key = args.litellm_api_key or os.environ.get('LITELLM_API_KEY')
 if use_llm and not api_key:
     raise SystemExit('LITELLM_API_KEY is not set; add it to the project .env or pass --litellm-api-key')
 
+output_model = cook_pii_model()
 extract = partial(
     extract_spans,
-    sys_prompt=cook_system_prompt(),
-    output_model=cook_pii_model(),
+    sys_prompt=cook_system_prompt(output_model),
+    output_model=output_model,
     model=f'litellm_proxy/{args.model}',  # SDK prefix for the proxy; the proxy routes by model_name
     api_base=args.litellm_host,
     api_key=api_key,

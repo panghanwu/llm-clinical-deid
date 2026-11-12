@@ -113,7 +113,7 @@ class Extractor:
         from vllm.sampling_params import StructuredOutputsParams
 
         self.output_model = cook_pii_model()
-        self.sys_prompt = cook_system_prompt()
+        self.sys_prompt = cook_system_prompt(self.output_model)
         engine = {
             'model': args.model,
             'max_model_len': args.max_model_len,

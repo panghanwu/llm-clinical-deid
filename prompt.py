@@ -1,3 +1,5 @@
+import json
+
 from pydantic import BaseModel, Field
 from typing import Literal
 
@@ -21,13 +23,19 @@ You are a de-identification assistant for clinical notes. Find all text spans be
 - 雇主、工作單位名稱標記為 NAME_OTHER；一般職業或產業描述（如「計程車司機」）不回傳。
 - Return each distinct PII string once, even if it appears multiple times in the notes.
 - If no matching content is found, return an empty spans array — do not force a match.
-- Do not output any explanation or text outside the schema.
+
+## Output format
+Reply with a JSON object that follows this schema:
+{schema}
 """.strip()
 
 
-def cook_system_prompt() -> str:
+def cook_system_prompt(output_model) -> str:
     pii = '\n'.join(f'- {c["key"]}: {c["description"]}' for c in CATEGORIES)
-    return PROMPT.format(categories=pii)
+    # Shown in the prompt because structured output only constrains decoding; the model never sees the schema otherwise.
+    # No code fence, so the model is not led to open its reply with one
+    schema = json.dumps(output_model.model_json_schema(), ensure_ascii=False, indent=2)
+    return PROMPT.format(categories=pii, schema=schema)
 
 def cook_user_prompt(note_text: str) -> str:
     return f'請找出以下病歷中的所有個資：\n\n{note_text}'
@@ -38,7 +46,7 @@ def cook_pii_model():
 
     class PII(BaseModel):
         text: str = Field(description='The exact PII text as it appears verbatim in the input notes. Do not rewrite, translate, or add/remove punctuation.')
-        category: Category = Field(description='The PII category this text belongs to, chosen from the fixed set of categories defined for this task.')
+        category: Category = Field(description='The PII category this text belongs to, one of those listed under "Categories".')
         # basis: str | None = Field(description=...)
 
     # Object root, required by OpenAI-style json_schema response_format
