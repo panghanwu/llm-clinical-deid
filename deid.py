@@ -64,17 +64,23 @@ def cook_replacement(span: Span, rule: dict) -> str:
         return rule['placeholder']  # unparseable ages are masked conservatively
     return rule['placeholder']
 
+def span_pattern(text: str) -> str:
+    # LLMs often turn line breaks into spaces, or drop spaces, when copying a span;
+    # allow any whitespace (or none) between its characters
+    return r'\s*'.join(re.escape(c) for c in text if not c.isspace())
+
 def apply_rules(text: str, spans: list[Span]) -> str:
     # Skip spans that contain a placeholder, e.g. LLM echoing "[ID]" from premasked text
-    spans = [s for s in spans if s.text and not any(p in s.text for p in PLACEHOLDERS)]
+    spans = [s for s in spans if s.text.strip() and not any(p in s.text for p in PLACEHOLDERS)]
     replacements = {s.text: cook_replacement(s, BY_KEY[s.category]) for s in spans}
     replacements = {k: v for k, v in replacements.items() if k != v}
     if not replacements:
         return text
 
     # Single pass, longest first, so overlapping spans and replaced output are never re-matched
-    pattern = re.compile('|'.join(re.escape(k) for k in sorted(replacements, key=len, reverse=True)))
-    return pattern.sub(lambda m: replacements[m.group()], text)
+    keys = sorted(replacements, key=lambda k: len(re.sub(r'\s+', '', k)), reverse=True)
+    pattern = re.compile('|'.join(f'({span_pattern(k)})' for k in keys))
+    return pattern.sub(lambda m: replacements[keys[m.lastindex - 1]], text)
 
 def split_text(text: str, max_chars: int, overlap: int = 200) -> list[str]:
     # Segments of at most max_chars, cut at a line break in the second half when there is one;

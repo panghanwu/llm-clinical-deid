@@ -1,10 +1,11 @@
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Literal
 
 import pyarrow as pa
 
-from deid import Span, apply_rules, masked_ratio, prefilter, split_text
+from deid import Span, apply_rules, masked_ratio, prefilter, span_pattern, split_text
 from hashing import hash_text
 
 # Shared by run.py (LiteLLM) and run_vllm.py (in-process vLLM): everything except how the LLM is called
@@ -81,7 +82,7 @@ def finish(p: Prepared, mode: Mode, segment_spans: list[list[Span]] | None = Non
                     masked_text=apply_rules(p.base, to_apply),
                     template_spans=None if p.template_spans is None else [s._asdict() for s in p.template_spans],
                     llm_spans=None if llm_spans is None else [s._asdict() for s in llm_spans],
-                    unmatched_spans=None if llm_spans is None else [s._asdict() for s in llm_spans if s.text not in p.base],
+                    unmatched_spans=None if llm_spans is None else [s._asdict() for s in llm_spans if not re.search(span_pattern(s.text), p.base)],
                 )
             except Exception as e:
                 row['error'] = describe_error(e)
