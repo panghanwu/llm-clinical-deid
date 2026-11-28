@@ -3,8 +3,7 @@ import json
 from pydantic import BaseModel, Field
 from typing import Literal
 
-from deid import Span
-from masks import CATEGORIES
+from deid import CATEGORIES, Span
 
 
 PROMPT = """
@@ -31,7 +30,7 @@ Reply with a JSON object that follows this schema:
 
 
 def cook_system_prompt(output_model) -> str:
-    pii = '\n'.join(f'- {c["key"]}: {c["description"]}' for c in CATEGORIES)
+    pii = '\n'.join(f'- {c.key}: {c.description}' for c in CATEGORIES)
     # Structured output only constrains decoding, so the model needs the schema here
     # No code fence, so the reply doesn't open with one
     schema = json.dumps(output_model.model_json_schema(), ensure_ascii=False, indent=2)
@@ -41,7 +40,7 @@ def cook_user_prompt(note_text: str) -> str:
     return f'請找出以下病歷中的所有個資：\n\n{note_text}'
 
 def cook_pii_model():
-    keys = tuple(c['key'] for c in CATEGORIES)
+    keys = tuple(c.key for c in CATEGORIES)
     Category = Literal[keys]
 
     class PII(BaseModel):

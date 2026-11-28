@@ -1,7 +1,7 @@
 import pytest
 
-from deid import Span, apply_rules, compile_rules, masked_ratio, prefilter, split_text
-from masks import FRAGMENTS
+from deid import Category, Span, apply_rules, masked_ratio, split_text
+from template import compile_rules, prefilter
 
 # All names and numbers below are synthetic
 
@@ -12,12 +12,12 @@ def found(text: str) -> set[tuple[str, str]]:
 
 @pytest.mark.parametrize('text, expected', [
     # Patient name
-    ('姓名：王小明\n性別：男', {('王小明', 'NAME_PATIENT')}),
-    ('姓 名：王小明 性別：男', {('王小明', 'NAME_PATIENT')}),
-    ('病患姓名：王小明性別：男', {('王小明', 'NAME_PATIENT')}),
-    ('病患姓名 王小明 性別 男', {('王小明', 'NAME_PATIENT')}),
-    ('姓名\t王小明', {('王小明', 'NAME_PATIENT')}),
-    ('Patient Name: WANG XIAO MING Sex: M', {('WANG XIAO MING', 'NAME_PATIENT')}),
+    ('姓名：諸葛亮\n性別：男', {('諸葛亮', 'NAME_PATIENT')}),
+    ('姓 名：諸葛亮 性別：男', {('諸葛亮', 'NAME_PATIENT')}),
+    ('病患姓名：諸葛亮性別：男', {('諸葛亮', 'NAME_PATIENT')}),
+    ('病患姓名 諸葛亮 性別 男', {('諸葛亮', 'NAME_PATIENT')}),
+    ('姓名\t諸葛亮', {('諸葛亮', 'NAME_PATIENT')}),
+    ('Patient Name: ZHUGE LIANG Sex: M', {('ZHUGE LIANG', 'NAME_PATIENT')}),
     # Identifiers
     ('病歷號：12345678', {('12345678', 'ID')}),
     ('病歷號碼 A1234567 科別：內科', {('A1234567', 'ID')}),
@@ -26,15 +26,15 @@ def found(text: str) -> set[tuple[str, str]]:
     ('身分證：A123456789', {('A123456789', 'ID')}),
     ('ID A223456789 checked', {('A223456789', 'ID')}),
     # Clinicians
-    ('主治醫師：陳大文(DOC12345)', {('陳大文', 'NAME_CLINICIAN'), ('DOC12345', 'ID')}),
-    ('主治醫師：(DOC12345)陳大文', {('陳大文', 'NAME_CLINICIAN'), ('DOC12345', 'ID')}),
-    ('主治醫師：陳大文醫師', {('陳大文', 'NAME_CLINICIAN')}),
-    ('助手一：林小華', {('林小華', 'NAME_CLINICIAN')}),
-    ('SUPERVISOR: Chen Da Wen', {('Chen Da Wen', 'NAME_CLINICIAN')}),
-    ('Progress Note By 陳大文 醫師, at 2024-03-05', {('陳大文', 'NAME_CLINICIAN'), ('2024-03-05', 'DATE')}),
-    ('主治醫師病歷修訂評核 By 陳大文 主治醫師', {('陳大文', 'NAME_CLINICIAN')}),
-    ('陳大文主治醫師(核專醫字第001234號)', {('陳大文', 'NAME_CLINICIAN'), ('字第001234號', 'ID')}),
-    ('陳大文醫師 / 林小華醫師 (核專醫字第001234號)', {('陳大文', 'NAME_CLINICIAN'), ('林小華', 'NAME_CLINICIAN'), ('字第001234號', 'ID')}),
+    ('主治醫師：司馬懿(DOC12345)', {('司馬懿', 'NAME_CLINICIAN'), ('DOC12345', 'ID')}),
+    ('主治醫師：(DOC12345)司馬懿', {('司馬懿', 'NAME_CLINICIAN'), ('DOC12345', 'ID')}),
+    ('主治醫師：司馬懿醫師', {('司馬懿', 'NAME_CLINICIAN')}),
+    ('助手一：周瑜', {('周瑜', 'NAME_CLINICIAN')}),
+    ('SUPERVISOR: Sima Yi', {('Sima Yi', 'NAME_CLINICIAN')}),
+    ('Progress Note By 司馬懿 醫師, at 2024-03-05', {('司馬懿', 'NAME_CLINICIAN'), ('2024-03-05', 'DATE')}),
+    ('主治醫師病歷修訂評核 By 司馬懿 主治醫師', {('司馬懿', 'NAME_CLINICIAN')}),
+    ('司馬懿主治醫師(核專醫字第001234號)', {('司馬懿', 'NAME_CLINICIAN'), ('字第001234號', 'ID')}),
+    ('司馬懿醫師 / 周瑜醫師 (核專醫字第001234號)', {('司馬懿', 'NAME_CLINICIAN'), ('周瑜', 'NAME_CLINICIAN'), ('字第001234號', 'ID')}),
     # Dates
     ('生日：79/03/05', {('79/03/05', 'DATE')}),
     ('出生日期：19900305', {('19900305', 'DATE')}),
@@ -45,7 +45,7 @@ def found(text: str) -> set[tuple[str, str]]:
     # Contact and location
     ('電話：(02)2345-6789', {('(02)2345-6789', 'CONTACT')}),
     ('家屬手機0912-345-678', {('0912-345-678', 'CONTACT')}),
-    ('聯絡 xiaoming.wang@example.com', {('xiaoming.wang@example.com', 'CONTACT')}),
+    ('聯絡 liang.zhuge@example.com', {('liang.zhuge@example.com', 'CONTACT')}),
     ('地址：台北市內湖區成功路二段1號', {('台北市內湖區成功路二段1號', 'LOCATION')}),
 ])
 def test_detects(text, expected):
@@ -69,25 +69,30 @@ def test_ignores(text):
 
 
 def test_staff_names():
-    assert found('今日由陳大文查房') == set()
-    assert {(s.text, s.category) for s in prefilter('今日由陳大文查房', staff_names=['陳大文'])} == {('陳大文', 'NAME_CLINICIAN')}
+    assert found('今日由司馬懿查房') == set()
+    assert {(s.text, s.category) for s in prefilter('今日由司馬懿查房', staff_names=['司馬懿'])} == {('司馬懿', 'NAME_CLINICIAN')}
 
 
-@pytest.mark.parametrize('category', [
-    {'key': 'X', 'placeholder': '[X]', 'description': 'x', 'patterns': [r'${NO_SUCH_FRAGMENT}']},
-    {'key': 'X', 'placeholder': '[X]', 'description': 'x', 'patterns': [r'(unclosed']},
-    {'key': 'X', 'placeholder': '[X]', 'description': 'x', 'patern': []},
-    {'key': 'X', 'placeholder': '[X]', 'description': 'x', 'action': 'age_cap'},
+@pytest.mark.parametrize('fields', [
+    {'patterns': []},  # patterns belong in template.py
+    {'action': 'age_cap'},  # no cap
+    {'action': 'blur'},
 ])
-def test_compile_rejects_typos(category):
+def test_category_rejects_typos(fields):
     with pytest.raises(ValueError):
-        compile_rules([category], FRAGMENTS)
+        Category(key='X', placeholder='[X]', description='x', **fields)
+
+
+@pytest.mark.parametrize('patterns', [{'Y': [r'a']}, {'X': [r'(unclosed']}])
+def test_compile_rejects_typos(patterns):
+    with pytest.raises(ValueError):
+        compile_rules([Category(key='X', placeholder='[X]', description='x')], patterns)
 
 
 @pytest.mark.parametrize('text, spans, expected', [
     ('無特殊發現', [], 0.0),
-    ('王小明', [Span('王小明', 'NAME_PATIENT')], 1.0),
-    ('姓名：王小明，2024-03-05 入院', [Span('王小明', 'NAME_PATIENT'), Span('2024-03-05', 'DATE')], 0.65),  # 13 of 20 chars
+    ('諸葛亮', [Span('諸葛亮', 'NAME_PATIENT')], 1.0),
+    ('姓名：諸葛亮，2024-03-05 入院', [Span('諸葛亮', 'NAME_PATIENT'), Span('2024-03-05', 'DATE')], 0.65),  # 13 of 20 chars
     ('85歲男性', [Span('85歲', 'AGE')], 0.0),  # kept by age_cap
     ('', [], 0.0),
 ])
@@ -100,10 +105,10 @@ def test_split_text_short():
 
 
 def test_split_text_long():
-    text = 'a' * 95 + '王小明' + 'b' * 300
+    text = 'a' * 95 + '諸葛亮' + 'b' * 300
     segments = split_text(text, max_chars=100, overlap=10)
     assert all(len(s) <= 100 for s in segments)
-    assert any('王小明' in s for s in segments)  # cut at 100 but caught by the overlap
+    assert any('諸葛亮' in s for s in segments)  # cut at 100 but caught by the overlap
     assert segments[-1].endswith('b')
 
 

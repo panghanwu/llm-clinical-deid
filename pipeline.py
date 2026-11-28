@@ -5,8 +5,9 @@ from typing import Literal
 
 import pyarrow as pa
 
-from deid import Span, apply_rules, masked_ratio, prefilter, span_pattern, split_text
+from deid import Span, apply_rules, masked_ratio, span_pattern, split_text
 from hashing import hash_text
+from template import prefilter
 
 # Shared by run.py and run_vllm.py: everything but the LLM call
 

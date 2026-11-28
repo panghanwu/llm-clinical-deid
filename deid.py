@@ -1,8 +1,9 @@
 import re
-from string import Template
-from typing import Iterable, NamedTuple
+import tomllib
+from pathlib import Path
+from typing import Literal, NamedTuple
 
-from masks import CATEGORIES, FRAGMENTS, STOP_VALUES
+from pydantic import BaseModel, model_validator
 
 
 class Span(NamedTuple):
@@ -10,59 +11,40 @@ class Span(NamedTuple):
     category: str
 
 
-FIELDS = {'key', 'placeholder', 'description', 'action', 'cap', 'patterns'}
+class Category(BaseModel, extra='forbid'):  # typos in masks.toml fail at import
+    key: str
+    placeholder: str
+    description: str
+    action: Literal['mask', 'age_cap'] = 'mask'
+    cap: int | None = None
 
-def compile_rules(categories: list[dict], fragments: dict) -> list[tuple[str, re.Pattern]]:
-    # Fail at import on masks.py typos
-    rules = []
-    for c in categories:
-        if unknown := set(c) - FIELDS:
-            raise ValueError(f'{c.get("key")}: unknown fields {sorted(unknown)}')
-        if missing := {'key', 'placeholder', 'description'} - set(c):
-            raise ValueError(f'{c.get("key")}: missing fields {sorted(missing)}')
-        if c.get('action', 'mask') not in ('mask', 'age_cap') or (c.get('action') == 'age_cap' and 'cap' not in c):
-            raise ValueError(f'{c["key"]}: invalid action/cap')
-        for p in c.get('patterns', []):
-            try:
-                rules.append((c['key'], re.compile(Template(p).substitute(fragments))))
-            except (KeyError, ValueError, re.error) as e:
-                raise ValueError(f'{c["key"]} pattern {p!r}: {type(e).__name__}: {e}') from e
-    return rules
+    @model_validator(mode='after')
+    def check_cap(self):
+        if self.action == 'age_cap' and self.cap is None:
+            raise ValueError(f'{self.key}: age_cap needs cap')
+        return self
 
-RULES = compile_rules(CATEGORIES, FRAGMENTS)
-BY_KEY = {c['key']: c for c in CATEGORIES}
-PLACEHOLDERS = [c['placeholder'] for c in CATEGORIES]
+
+def load_categories(path: Path) -> list[Category]:
+    with open(path, 'rb') as f:
+        return [Category.model_validate(c) for c in tomllib.load(f)['category']]
+
+CATEGORIES = load_categories(Path(__file__).parent / 'masks.toml')
+BY_KEY = {c.key: c for c in CATEGORIES}
+PLACEHOLDERS = [c.placeholder for c in CATEGORIES]
 PLACEHOLDER_PATTERN = re.compile('|'.join(re.escape(p) for p in PLACEHOLDERS))
 
-
-def prefilter(text: str, staff_names: Iterable[str] = ()) -> list[Span]:
-    spans = {}
-    for category, pattern in RULES:
-        keys = [k for k in pattern.groupindex if k.startswith('v')]
-        for m in pattern.finditer(text):
-            for value in ([m[k] for k in keys] if keys else [m.group()]):
-                value = (value or '').strip()
-                if len(value) >= 2 and value.lower() not in STOP_VALUES:
-                    spans.setdefault(value, Span(value, category))
-
-    # Staff roster hook; matching rules TBD
-    for name in staff_names:
-        if name in text:
-            spans.setdefault(name, Span(name, 'NAME_CLINICIAN'))
-    return list(spans.values())
 
 def parse_age(text: str) -> int | None:
     m = re.search(r'\d+', text)
     return int(m.group()) if m else None
 
-def cook_replacement(span: Span, rule: dict) -> str:
-    action = rule.get('action', 'mask')
-    if action == 'age_cap':
+def cook_replacement(span: Span, category: Category) -> str:
+    if category.action == 'age_cap':
         age = parse_age(span.text)
-        if age is not None and age < rule['cap']:
+        if age is not None and age < category.cap:
             return span.text
-        return rule['placeholder']  # mask unparseable ages
-    return rule['placeholder']
+    return category.placeholder  # unparseable ages included
 
 def span_pattern(text: str) -> str:
     # Any whitespace between characters; LLMs often alter it when copying

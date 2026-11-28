@@ -12,15 +12,15 @@ from run_vllm import Extractor, feed, harmony_final, rechunk
 
 # All names and numbers below are synthetic; no test calls an LLM
 
-NOTE = '姓名：王小明\n家屬陳美玲陪同'
-PATIENT = Span('王小明', 'NAME_PATIENT')
-RELATIVE = Span('陳美玲', 'NAME_OTHER')
+NOTE = '姓名：諸葛亮\n家屬周瑜陪同'
+PATIENT = Span('諸葛亮', 'NAME_PATIENT')
+RELATIVE = Span('周瑜', 'NAME_OTHER')
 
 
 def test_prepare_premask_masks_before_llm():
     p = prepare(NOTE, 'premask', max_chars=8000)
     assert p.template_spans == [PATIENT]
-    assert p.segments == ['姓名：[NAME_PATIENT]\n家屬陳美玲陪同']
+    assert p.segments == ['姓名：[NAME_PATIENT]\n家屬周瑜陪同']
 
 
 @pytest.mark.parametrize('mode, template_spans', [('union', [PATIENT]), ('llm', None)])
@@ -44,13 +44,13 @@ def test_prepare_splits_long_text():
 @pytest.mark.parametrize('mode', ['premask', 'union', 'llm'])
 def test_finish_masks_llm_spans(mode):
     row = finish(prepare(NOTE, mode, 8000), mode, [[RELATIVE]])
-    assert row['masked_text'] == '姓名：[NAME_PATIENT]\n家屬[NAME_OTHER]陪同' if mode != 'llm' else '姓名：王小明\n家屬[NAME_OTHER]陪同'
+    assert row['masked_text'] == '姓名：[NAME_PATIENT]\n家屬[NAME_OTHER]陪同' if mode != 'llm' else '姓名：諸葛亮\n家屬[NAME_OTHER]陪同'
     assert row['error'] is None and row['unmatched_spans'] == []
 
 
 def test_finish_reports_unmatched():
-    row = finish(prepare(NOTE, 'llm', 8000), 'llm', [[Span('陳美鈴', 'NAME_OTHER')]])
-    assert row['unmatched_spans'] == [{'text': '陳美鈴', 'category': 'NAME_OTHER'}]
+    row = finish(prepare(NOTE, 'llm', 8000), 'llm', [[Span('周俞', 'NAME_OTHER')]])
+    assert row['unmatched_spans'] == [{'text': '周俞', 'category': 'NAME_OTHER'}]
 
 
 def test_finish_error_leaves_text_unset():
@@ -65,7 +65,7 @@ def test_finish_empty_text():
 
 
 def test_merge_segments_first_category_wins():
-    merged = merge_segments([[Span('王小明', 'NAME_PATIENT')], [Span('王小明', 'NAME_OTHER'), RELATIVE]])
+    merged = merge_segments([[Span('諸葛亮', 'NAME_PATIENT')], [Span('諸葛亮', 'NAME_OTHER'), RELATIVE]])
     assert merged == [PATIENT, RELATIVE]
 
 
@@ -119,7 +119,7 @@ def fake_extractor(replies: dict[str, tuple[str, str]]) -> Extractor:
 
 
 def test_extractor_screens_long_prompts():
-    ok = '{"spans": [{"text": "王小明", "category": "NAME_PATIENT"}]}'
+    ok = '{"spans": [{"text": "諸葛亮", "category": "NAME_PATIENT"}]}'
     ex = fake_extractor({'x' * 9: (ok, 'stop'), 'cut': ('{"spans": [', 'length'), 'bad': ('{"spans": 1}', 'stop')})
     ex.max_model_len = ex.prompt_tokens('x' * 10)  # 10 x's leave no room for output, 9 do
     results = ex(['x' * 9, 'x' * 10, 'cut', 'bad'])
