@@ -33,7 +33,7 @@ class Args:
     output: Path = Path('runs')
     """Output root; writes <input name>-deid/part-NNNNNN.parquet. Reruns resume."""
     mode: Literal['premask', 'union', 'llm'] = 'union'
-    """premask: template masks first, LLM reads masked text; union: both read raw text, spans merged; llm: LLM only. Use run.py for template only."""
+    """premask: template masks first, LLM reads masked text; union: both read raw text, spans merged; llm: LLM only. Use run_template.py for template only."""
     text_column: str = 'text'
     id_column: str | None = None
     """Column used as record_id; row index if not given."""

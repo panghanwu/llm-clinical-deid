@@ -14,7 +14,7 @@ from tqdm import tqdm
 
 from deid import split_text
 from llm import extract_spans
-from pipeline import Mode, Tally, describe_error, finish, prepare, to_table
+from pipeline import Tally, describe_error, finish, prepare, to_table
 from prompt import cook_pii_model, cook_system_prompt
 from records import count_records, iter_batches
 
@@ -28,8 +28,8 @@ class Args:
     """Input .txt file, directory of .txt files, .csv, or .parquet."""
     output: Path = Path('runs')
     """Output directory; writes <input name>-deid.parquet, overwritten on each run."""
-    mode: Mode = 'union'
-    """premask: template masks first, LLM reads masked text; union: both read raw text, spans merged; template / llm: single stage only."""
+    mode: Literal['premask', 'union', 'llm'] = 'union'
+    """premask: template masks first, LLM reads masked text; union: both read raw text, spans merged; llm: LLM only. Use run_template.py for template only."""
     text_column: str = 'text'
     id_column: str | None = None
     """Column used as record_id; row index if not given."""
@@ -63,9 +63,8 @@ try:
     split_text('x' * (args.max_chars + 1), args.max_chars)  # fail fast
 except ValueError as e:
     raise SystemExit(f'--max-chars: {e}')
-use_llm = args.mode != 'template'
 api_key = args.litellm_api_key or os.environ.get('LITELLM_API_KEY')
-if use_llm and not api_key:
+if not api_key:
     raise SystemExit('LITELLM_API_KEY is not set; add it to the project .env or pass --litellm-api-key')
 
 output_model = cook_pii_model()
@@ -105,7 +104,7 @@ out_path = args.output / f'{args.input.stem}-deid.parquet'
 n_records = count_records(args.input, args.text_column, args.encoding)
 print(f'input   {args.input} ({n_records:,} records)')
 print(f'output  {out_path}')
-print(f'mode    {args.mode}' + (f' · {args.model} @ {args.litellm_host}' if use_llm else ''))
+print(f'mode    {args.mode} · {args.model} @ {args.litellm_host}')
 print(f'workers {args.workers} · batch {args.batch_size}', flush=True)
 
 writer = None
@@ -118,7 +117,7 @@ try:
         for batch in iter_batches(args.input, args.text_column, args.id_column, args.keep_columns, args.encoding, args.batch_size):
             rows = list(pool.map(process, batch['text'].to_pylist()))
             tally.add_rows(rows)
-            table = to_table(rows, batch, args.mode, args.model if use_llm else None, args.keep_columns, args.masked_only)
+            table = to_table(rows, batch, args.mode, args.model, args.keep_columns, args.masked_only)
             if writer is None:
                 writer = pq.ParquetWriter(out_path, table.schema)
             writer.write_table(table)

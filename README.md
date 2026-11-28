@@ -1,13 +1,14 @@
 # LLM 去識別化
 
-中文病歷去識別化工具，有兩種用法：
+中文病歷去識別化工具，有三種用法：
 
 - **[run.py](run.py)**：呼叫現有的 LiteLLM API，適合定期、小批量處理
 - **[run_vllm.py](run_vllm.py)**：以 vLLM 直接載入地端模型，可多卡平行、中斷後接續，適合大批量處理
+- **[run_template.py](run_template.py)**：只跑範本規則，不需要 LLM
 
-遮罩項目包括姓名、日期、年齡（90 歲以上）、地點、聯絡方式與各類號碼，參考 [HIPAA Safe Harbor](https://www.hhs.gov/hipaa/for-professionals/special-topics/de-identification/index.html)，另外也遮罩醫療人員姓名。完整定義見 [masks.py](masks.py)
+遮罩項目包括姓名、日期、年齡（90 歲以上）、地點、聯絡方式與各類號碼，參考 [HIPAA Safe Harbor](https://www.hhs.gov/hipaa/for-professionals/special-topics/de-identification/index.html)，另外也遮罩醫療人員姓名。完整定義見 [masks.toml](masks.toml)
 
-識別方式結合正規表示式（範本規則）與 LLM。範本規則目前以三軍總醫院的病歷範本為主，可參考 [masks.py](masks.py)
+識別方式結合正規表示式（範本規則）與 LLM。範本規則目前以三軍總醫院的病歷範本為主，可參考 [template.py](template.py)
 
 > ⚠️ 規則判定與 LLM 方法依然可能漏抓，建議搭配人工審查
 
@@ -122,6 +123,30 @@ python run_vllm.py --input data/notes.parquet --id-column note_id --mode union -
 
 其他參數見 `python run_vllm.py --help`
 
+## 方法三：只跑範本規則（`run_template.py`）
+
+只用 [template.py](template.py) 的正規表示式遮罩範本中有標籤的欄位，不需要 LLM
+
+### 執行
+
+安裝與準備資料同[方法一](#安裝)
+
+```bash
+python run_template.py --input data/notes.parquet --id-column note_id
+```
+
+結果寫到 `runs/notes-deid.parquet`，欄位與方法一相同
+
+其他參數見 `python run_template.py --help`
+
+### 修改範本規則
+
+範本規則目前以三軍總醫院的病歷範本為主，用於其他醫院時請修改 [template.py](template.py)：
+
+- `PATTERNS` 的 key 須是 [masks.toml](masks.toml) 中的類別，打錯時程式啟動就會報錯
+- 名稱以 `v` 開頭的具名群組會被遮罩，例如 `(?P<v>...)`；沒有具名群組時遮罩整段比對結果
+- 共用片段（如 `NAME`、`SEP`）以 f-string 組合，regex 的大括號要寫成雙層，例如 `{{2,4}}`
+
 ## LLM 方法簡述
 
 LLM 以結構化輸出回傳病歷中每個識別資訊的逐字片段（span）與類別，不直接輸出去識別化後的全文
@@ -129,7 +154,7 @@ LLM 以結構化輸出回傳病歷中每個識別資訊的逐字片段（span）
 ```json
 {
   "spans": [
-    {"text": "王小明", "category": "NAME_PATIENT"},
+    {"text": "諸葛亮", "category": "NAME_PATIENT"},
     {"text": "3月5日", "category": "DATE"}
   ]
 }
