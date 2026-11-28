@@ -5,6 +5,8 @@ from typing import Literal, NamedTuple
 
 from pydantic import BaseModel, model_validator
 
+__version__ = '1.0.0'  # recorded in every output; see MAINTAINING.md
+
 
 class Span(NamedTuple):
     text: str

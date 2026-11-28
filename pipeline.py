@@ -5,7 +5,7 @@ from typing import Literal
 
 import pyarrow as pa
 
-from deid import Span, apply_rules, masked_ratio, span_pattern, split_text
+from deid import Span, __version__, apply_rules, masked_ratio, span_pattern, split_text
 from hashing import hash_text
 from template import prefilter
 
@@ -30,8 +30,8 @@ FULL_SCHEMA = pa.schema([
     described('unmatched_spans', SPANS, 'LLM spans not found in the text, left unmasked; review these'),
     described('elapsed_s', pa.float64(), 'Seconds per record; null in run_vllm.py'),
     described('error', pa.string(), 'Error type and message; null on success'),
-])
-MASKED_ONLY_SCHEMA = pa.schema([FULL_SCHEMA.field('source_sha256'), FULL_SCHEMA.field('masked_text')])
+], metadata={'llm_deid_version': __version__})
+MASKED_ONLY_SCHEMA = pa.schema([FULL_SCHEMA.field('source_sha256'), FULL_SCHEMA.field('masked_text')], metadata=FULL_SCHEMA.metadata)
 
 
 def describe_error(e: Exception) -> str:

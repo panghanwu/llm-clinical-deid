@@ -1,4 +1,4 @@
-# LLM 去識別化
+# LLM 病歷去識別化
 
 中文病歷去識別化工具，有三種用法：
 
@@ -46,18 +46,9 @@ cp .env.example .env
 ./ping_litellm.sh
 ```
 
-### 準備資料
-
-建議用 parquet，每列一篇病歷，病歷文字放在 `text` 欄位：
-
-| `note_id` | `text` |
-|---|---|
-| `A001` | 病歷內容⋯⋯ |
-| `A002` | 病歷內容⋯⋯ |
-
-也支援 `.csv`、`.txt` 檔或 `.txt` 資料夾
-
 ### 執行
+
+資料格式見[準備資料](#準備資料)
 
 ```bash
 python run.py --input data/notes.parquet --id-column note_id --mode union
@@ -105,11 +96,9 @@ cp .env.example .env
 hf download openai/gpt-oss-120b
 ```
 
-### 準備資料
-
-同[方法一](#準備資料)
-
 ### 執行
+
+資料格式見[準備資料](#準備資料)
 
 ```bash
 python run_vllm.py --input data/notes.parquet --id-column note_id --mode union --reasoning-parser openai_gptoss --data-parallel 8
@@ -127,9 +116,15 @@ python run_vllm.py --input data/notes.parquet --id-column note_id --mode union -
 
 只用 [template.py](template.py) 的正規表示式遮罩範本中有標籤的欄位，不需要 LLM
 
+### 安裝
+
+```bash
+pip install pandas pyarrow pydantic tqdm tyro
+```
+
 ### 執行
 
-安裝與準備資料同[方法一](#安裝)
+資料格式見[準備資料](#準備資料)
 
 ```bash
 python run_template.py --input data/notes.parquet --id-column note_id
@@ -146,6 +141,17 @@ python run_template.py --input data/notes.parquet --id-column note_id
 - `PATTERNS` 的 key 須是 [masks.toml](masks.toml) 中的類別，打錯時程式啟動就會報錯
 - 名稱以 `v` 開頭的具名群組會被遮罩，例如 `(?P<v>...)`；沒有具名群組時遮罩整段比對結果
 - 共用片段（如 `NAME`、`SEP`）以 f-string 組合，regex 的大括號要寫成雙層，例如 `{{2,4}}`
+
+## 準備資料
+
+建議用 `.parquet`，每列一篇病歷，病歷文字放在 `text` 欄位：
+
+| `note_id` | `text` |
+|---|---|
+| `A001` | 病歷內容⋯⋯ |
+| `A002` | 病歷內容⋯⋯ |
+
+也支援 `.csv`、`.txt` 檔或 `.txt` 資料夾
 
 ## LLM 方法簡述
 

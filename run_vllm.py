@@ -20,7 +20,7 @@ import pyarrow.parquet as pq
 import tyro
 from tqdm import tqdm
 
-from deid import Span, split_text
+from deid import Span, __version__, split_text
 from pipeline import Tally, describe_error, finish, prepare, to_table
 from prompt import cook_pii_model, cook_system_prompt, cook_user_prompt, parse_spans
 from records import count_records, iter_batches
@@ -269,6 +269,7 @@ def open_output(args: Args) -> Path:
     manifest_path = out_dir / '_run.json'
     settings = {k: v if isinstance(v, (int, float, bool, type(None))) else str(v) for k, v in asdict(args).items() if k in RESUME_KEYS}
     settings['input'] = str(args.input.resolve())
+    settings['version'] = __version__  # parts from different versions must not mix
     if args.overwrite and out_dir.exists():
         # Only our own files, in case --output is mistyped
         for f in [*out_dir.glob('part-*.parquet'), *out_dir.glob('*.tmp'), manifest_path]:
