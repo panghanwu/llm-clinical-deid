@@ -1,14 +1,14 @@
-# De-identification reference, aligned with HIPAA Safe Harbor (45 CFR 164.514(b)(2))
-# Extraction (key/description/patterns) is decoupled from handling (action), see deid.py.
+# Categories based on HIPAA Safe Harbor (45 CFR 164.514(b)(2))
+# Detection (key/description/patterns) is separate from handling (action), see deid.py
 #
 # Actions:
 #   mask     replace with placeholder (default)
-#   age_cap  keep ages below `cap` verbatim, replace the rest with placeholder
+#   age_cap  keep ages below `cap`, mask the rest
 #
-# Patterns (institutional template prefilter):
-#   Each pattern masks its named groups starting with "v", or the whole match if it has none.
-#   ${NAME} inserts a shared fragment defined at the bottom of this file; write a literal $ as $$.
-#   Flags go inline at the start, e.g. (?i) or (?m).
+# Patterns (template prefilter):
+#   Masks named groups starting with "v", or the whole match if none
+#   ${NAME} inserts a fragment from the bottom of this file; literal $ is $$
+#   Inline flags at the start, e.g. (?i) or (?m)
 
 CATEGORIES = [
     # HIPAA #1 (patient)
@@ -24,14 +24,14 @@ CATEGORIES = [
         ],
     },
 
-    # Not required by HIPAA; masked per internal policy
+    # Not required by HIPAA
     {
         'key': 'NAME_CLINICIAN',
         'placeholder': '[NAME_CLINICIAN]',
         'description': 'Any clinical staff name (attending physician, performing physician, assistant, resident, nurse, etc.)',
         'action': 'mask',
         'patterns': [
-            # A colon or tab is required, since "主治醫師同意出院" is prose
+            # Colon or tab required: "主治醫師同意出院" is prose
             r'(?:醫師(?:姓名)?|助手[一二三]?|檢查人員|技術員|醫檢師|護理師)${SEP_OR_TAB}(?:\(DOC\d+\))?(?P<v>${NAME})',
             r'(?i)\b(?:Doctor|SUPERVISOR|REPORTER|Operator)${SEP}(?P<v>${NAME})',
             r'(?i)Progress${H}Note${H}By${H}(?P<v>${NAME})',
@@ -49,7 +49,7 @@ CATEGORIES = [
         'placeholder': '[NAME_OTHER]',
         'description': 'Any other personal name (relative, household member, caregiver, third party), or the name of the employer or workplace of the patient, relatives, or household members (company, school, organization); generic job or industry descriptions are not included',
         'action': 'mask',
-        'patterns': [],  # no fixed field; left to the LLM
+        'patterns': [],  # left to the LLM
     },
 
     # HIPAA #4, #5, #6, #14, #15
@@ -65,7 +65,7 @@ CATEGORIES = [
         ],
     },
 
-    # HIPAA #3 (dates); Safe Harbor removes all date elements except year
+    # HIPAA #3 (dates except year)
     {
         'key': 'DATE',
         'placeholder': '[DATE]',
@@ -74,7 +74,7 @@ CATEGORIES = [
         'patterns': [
             r'(?:生日|出生日期|出生年月日)${SEP}(?P<v>${DATE_VALUE})',
             r'(?i)\bBirth${H}date(?:${SEP}|${H})(?P<v>${DATE_VALUE})',
-            # Unlabeled dates must include a year; "3/5" may be muscle power or a ratio
+            # Unlabeled dates need a year: "3/5" may be muscle power
             r'(?<![\d/.\-])(?:19|20)\d{2}(?P<sep>[-/.])(?:0?[1-9]|1[0-2])(?P=sep)(?:0?[1-9]|[12]\d|3[01])(?!\d)',
             r'(?<![\d/.\-])1[01]\d(?P<sep>[-/.])(?:0?[1-9]|1[0-2])(?P=sep)(?:0?[1-9]|[12]\d|3[01])(?!\d)',  # ROC 100-119
             r'(?:民國${H})?(?<!\d)(?:\d{2,3}|(?:19|20)\d{2})${H}年${H}\d{1,2}${H}月(?:${H}\d{1,2}${H}日)?',
@@ -91,7 +91,7 @@ CATEGORIES = [
         'patterns': [],  # left to the LLM
     },
 
-    # HIPAA #2; all subdivisions smaller than a state, city and county included (Taiwan has no state level)
+    # HIPAA #2; city and county included (no state level in Taiwan)
     {
         'key': 'LOCATION',
         'placeholder': '[LOCATION]',
@@ -120,25 +120,25 @@ CATEGORIES = [
     },
 ]
 
-# Field values that mean "empty"; masking them would replace the word everywhere in the note
+# Field values meaning "empty"; masking them would hit every occurrence
 STOP_VALUES = {'無', '不詳', '同上', '未知', '未提供', '待查', 'na', 'n/a', 'none', 'nil', 'unknown'}
 
 
 # --- Shared fragments ---
 
-H = r'[ \t　]*'  # horizontal whitespace only, so an empty field never captures the next line
+H = r'[ \t　]*'  # horizontal only, so an empty field never captures the next line
 SEP = rf'{H}[:：]{H}'
 SEP_OR_TAB = rf'(?:{SEP}|{H}\t{H})'
 CJK = r'一-鿿'
 
-# Fields are often unspaced (姓名：王小明性別：男), so a name must end at a non-CJK char or the next label
+# Unspaced fields (姓名：王小明性別：男): a name ends at a non-CJK char or the next label
 NEXT_LABEL = '性別|年齡|出生|生日|病歷|身分|電話|地址|科別|床號|醫師|主治|護理'
 CJK_NAME = rf'[{CJK}]{{2,4}}(?=$|[^{CJK}]|{NEXT_LABEL})'
 EN_WORD = r"[A-Za-z][A-Za-z'.\-]*"
 EN_NAME = rf'{EN_WORD}(?:,?[ ](?!{EN_WORD}{H}[:：]){EN_WORD}){{0,3}}'  # up to 4 words, stops before "Label:"
 NAME = rf'(?:{CJK_NAME}|{EN_NAME})'
 
-CODE = r'[A-Za-z0-9]*[0-9][A-Za-z0-9]*'  # at least one digit, so a label followed by prose never matches
+CODE = r'[A-Za-z0-9]*[0-9][A-Za-z0-9]*'  # needs a digit, so prose after a label never matches
 DATE_VALUE = (
     r'(?:\d{2,4}[/\-.]\d{1,2}[/\-.]\d{1,2}'
     rf'|(?:民國{H})?\d{{2,4}}{H}年{H}\d{{1,2}}{H}月{H}\d{{1,2}}{H}日'

@@ -1,4 +1,4 @@
-# run_vllm.py on Linux with NVIDIA GPUs; on a Mac, install vLLM through vllm-metal instead (see README)
+# run_vllm.py on Linux + NVIDIA GPUs; on a Mac, install vLLM via vllm-metal
 vllm==0.33.0
 pandas
 pyarrow

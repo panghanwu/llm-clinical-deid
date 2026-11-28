@@ -18,7 +18,7 @@ from pipeline import Mode, Tally, describe_error, finish, prepare, to_table
 from prompt import cook_pii_model, cook_system_prompt
 from records import count_records, iter_batches
 
-# Project .env (LITELLM_HOST, LITELLM_API_KEY, LITELLM_MODEL); variables already set in the shell take precedence
+# Project .env; shell variables take precedence
 load_dotenv(Path(__file__).parent / '.env')
 
 
@@ -28,7 +28,7 @@ class Args:
     """Input .txt file, directory of .txt files, .csv, or .parquet."""
     output: Path = Path('runs')
     """Output directory; writes <input name>-deid.parquet, overwritten on each run."""
-    mode: Mode = 'premask'
+    mode: Mode = 'union'
     """premask: template masks first, LLM reads masked text; union: both read raw text, spans merged; template / llm: single stage only."""
     text_column: str = 'text'
     id_column: str | None = None
@@ -38,16 +38,16 @@ class Args:
     encoding: str = 'utf-8'
     """Input text encoding (e.g. cp950 for CSV)."""
     model: str = os.environ.get('LITELLM_MODEL', 'gpt-oss-120b')
-    """model_name in the LiteLLM proxy config; defaults to LITELLM_MODEL from the project .env or the shell."""
+    """Model name on the LiteLLM proxy; defaults to LITELLM_MODEL."""
     litellm_host: str = os.environ.get('LITELLM_HOST', 'http://127.0.0.1:4000')
-    """LiteLLM proxy URL; defaults to LITELLM_HOST from the project .env or the shell."""
+    """LiteLLM proxy URL; defaults to LITELLM_HOST."""
     litellm_api_key: str | None = None  # None so --help never prints the key
-    """LiteLLM API key; defaults to LITELLM_API_KEY from the project .env or the shell."""
+    """LiteLLM API key; defaults to LITELLM_API_KEY."""
     reasoning_effort: Literal['low', 'medium', 'high'] | None = 'low'
     timeout: float = 300
-    """Seconds per LLM request attempt (the client retries twice); records still timing out get an error."""
+    """Seconds per request attempt; after 2 retries the record errors."""
     max_chars: int = 8000
-    """Longer texts go to the LLM in overlapping segments; spans from all segments are masked across the whole text."""
+    """Longer texts go to the LLM in overlapping segments."""
     workers: int = 8
     """Concurrent LLM requests."""
     batch_size: int = 64
@@ -55,12 +55,12 @@ class Args:
     masked_only: bool = False
     """Output only source_sha256 and masked_text."""
     tqdm_off: bool = False
-    """Print one line per batch instead of a tqdm progress bar, e.g. when logging to a file."""
+    """One log line per batch instead of a progress bar."""
 
 
 args = tyro.cli(Args)
 try:
-    split_text('x' * (args.max_chars + 1), args.max_chars)  # fail now rather than on every long record
+    split_text('x' * (args.max_chars + 1), args.max_chars)  # fail fast
 except ValueError as e:
     raise SystemExit(f'--max-chars: {e}')
 use_llm = args.mode != 'template'
@@ -73,7 +73,7 @@ extract = partial(
     extract_spans,
     sys_prompt=cook_system_prompt(output_model),
     output_model=output_model,
-    model=f'litellm_proxy/{args.model}',  # SDK prefix for the proxy; the proxy routes by model_name
+    model=f'litellm_proxy/{args.model}',  # LiteLLM SDK prefix for proxy models
     api_base=args.litellm_host,
     api_key=api_key,
     reasoning_effort=args.reasoning_effort,
@@ -93,7 +93,7 @@ def process(text: str) -> dict:
             error = describe_error(e)
     row = finish(p, args.mode, segment_spans, error)
     if row['error'] is not None:
-        # Hash prefix and type only: record_id may be an MRN, and messages may echo model output with PII
+        # No record_id or message: either may contain PII
         tqdm.write(f'error {p.sha256[:12]}: {row["error"].split(":", 1)[0]}')
     row['elapsed_s'] = time.perf_counter() - start
     bar.update(1)
@@ -128,7 +128,7 @@ try:
                 print(tally.progress(n_records), flush=True)
 finally:
     bar.close()
-    # Close even on interrupt so the parquet footer is written
+    # Always close, so the parquet footer is written
     if writer is not None:
         writer.close()
 

@@ -1,4 +1,4 @@
-# Versions verified end to end against the LiteLLM proxy + vLLM gpt-oss-120b
+# Verified with LiteLLM proxy + vLLM gpt-oss-120b
 litellm==1.106.5
 pandas==2.3.3
 pyarrow==24.0.0

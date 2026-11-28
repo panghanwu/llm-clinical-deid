@@ -14,10 +14,7 @@ def iter_batches(
     encoding: str = 'utf-8',
     batch_size: int = 64,
 ) -> Iterator[pa.Table]:
-    """
-    Stream any supported source as tables with columns: record_id, text, keep:<name> for each keep column.
-    Text is stripped; record_id falls back to file path (txt) or row index (csv/parquet).
-    """
+    """Yield tables of record_id, text and keep:<name>; text is stripped, record_id defaults to file path or row index."""
     path = Path(path)
     if path.is_dir() or path.suffix == '.txt':
         files = sorted(path.rglob('*.txt')) if path.is_dir() else [path]
@@ -31,7 +28,7 @@ def iter_batches(
 
     columns = list(dict.fromkeys([text_column, *([id_column] if id_column else []), *keep_columns]))
     if path.suffix == '.csv':
-        # Read everything as string so IDs keep leading zeros
+        # All strings, so IDs keep leading zeros
         chunks = (
             pa.Table.from_pandas(df[columns], preserve_index=False).cast(pa.schema([(c, pa.string()) for c in columns]))
             for df in pd.read_csv(path, usecols=columns, dtype=str, encoding=encoding, chunksize=batch_size)
@@ -48,20 +45,20 @@ def iter_batches(
         text = pa.array([(t or '').strip() for t in table[text_column].to_pylist()], pa.string())
         yield pa.table(
             [record_id, text, *(table[c] for c in keep_columns)],
-            names=['record_id', 'text', *(f'keep:{c}' for c in keep_columns)],  # prefixed so an input column named text or record_id can be kept
+            names=['record_id', 'text', *(f'keep:{c}' for c in keep_columns)],  # prefixed to avoid clashing with record_id/text
         )
         offset += n
 
 
 def count_records(path: Path, text_column: str = 'text', encoding: str = 'utf-8') -> int:
-    """Number of records iter_batches yields; a CSV is read once, other sources are near free."""
+    """Record count; reads a CSV once, other sources are cheap."""
     path = Path(path)
     if path.is_dir():
         return sum(1 for _ in path.rglob('*.txt'))
     if path.suffix == '.txt':
         return 1
     if path.suffix == '.csv':
-        # Parsed, not line-counted, since quoted fields may span lines
+        # Parsed: quoted fields may span lines
         return sum(len(df) for df in pd.read_csv(path, usecols=[text_column], dtype=str, encoding=encoding, chunksize=100_000))
     if path.suffix == '.parquet':
         return pq.ParquetFile(path).metadata.num_rows

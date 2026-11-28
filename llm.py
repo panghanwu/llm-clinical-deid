@@ -1,11 +1,11 @@
 import os
 
-# Use the bundled model cost map instead of fetching it from GitHub on import (offline-friendly)
+# Use the bundled cost map; no fetch on import
 os.environ.setdefault('LITELLM_LOCAL_MODEL_COST_MAP', 'True')
 
 import litellm
 
-litellm.suppress_debug_info = True  # errors are reported by run.py; the help banner would break the progress bar
+litellm.suppress_debug_info = True  # keep litellm's banner out of the progress bar
 
 from deid import Span
 from prompt import cook_user_prompt, parse_spans

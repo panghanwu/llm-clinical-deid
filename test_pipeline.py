@@ -49,8 +49,8 @@ def test_finish_masks_llm_spans(mode):
 
 
 def test_finish_reports_unmatched():
-    row = finish(prepare(NOTE, 'llm', 8000), 'llm', [[Span('陳 美玲', 'NAME_OTHER')]])
-    assert row['unmatched_spans'] == [{'text': '陳 美玲', 'category': 'NAME_OTHER'}]
+    row = finish(prepare(NOTE, 'llm', 8000), 'llm', [[Span('陳美鈴', 'NAME_OTHER')]])
+    assert row['unmatched_spans'] == [{'text': '陳美鈴', 'category': 'NAME_OTHER'}]
 
 
 def test_finish_error_leaves_text_unset():
@@ -138,7 +138,7 @@ def test_feed_ends_with_one_marker_per_worker():
 
 
 def test_feed_reports_input_errors():
-    # Used to end the feeder thread silently, leaving the workers waiting forever
+    # Used to leave the workers waiting forever
     def chunks():
         yield 0, 'a'
         raise UnicodeDecodeError('utf-8', b'\xa4', 0, 1, 'invalid start byte')

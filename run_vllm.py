@@ -12,7 +12,7 @@ from typing import Callable, Iterator, Literal
 
 from dotenv import load_dotenv
 
-# Before huggingface_hub or vllm are imported: they read HF_HOME and HF_HUB_OFFLINE at import time
+# Before vllm/huggingface_hub, which read HF_* at import
 load_dotenv(Path(__file__).parent / '.env')
 
 import pyarrow as pa
@@ -31,8 +31,8 @@ class Args:
     input: Path
     """Input .txt file, directory of .txt files, .csv, or .parquet."""
     output: Path = Path('runs')
-    """Output root; writes <input name>-deid/ with one part-NNNNNN.parquet per chunk. Rerunning resumes from the parts already there."""
-    mode: Literal['premask', 'union', 'llm'] = 'premask'
+    """Output root; writes <input name>-deid/part-NNNNNN.parquet. Reruns resume."""
+    mode: Literal['premask', 'union', 'llm'] = 'union'
     """premask: template masks first, LLM reads masked text; union: both read raw text, spans merged; llm: LLM only. Use run.py for template only."""
     text_column: str = 'text'
     id_column: str | None = None
@@ -42,38 +42,38 @@ class Args:
     encoding: str = 'utf-8'
     """Input text encoding (e.g. cp950 for CSV)."""
     model: str | None = os.environ.get('VLLM_MODEL')
-    """Hugging Face repo id or local path; defaults to VLLM_MODEL from the project .env or the shell."""
+    """Hugging Face repo id or local path; defaults to VLLM_MODEL."""
     reasoning_effort: Literal['low', 'medium', 'high'] | None = 'low'
-    """Chat template variable read by gpt-oss; templates that do not use it ignore it."""
+    """Chat template variable used by gpt-oss."""
     chat_template_kwargs: str = '{}'
-    """Extra chat template variables as JSON, merged over reasoning_effort, e.g. '{"enable_thinking": false}' for SmolLM3."""
+    """Extra chat template variables (JSON), e.g. '{"enable_thinking": false}' for SmolLM3."""
     reasoning_parser: str = ''
-    """vLLM reasoning parser for models that reason before answering: openai_gptoss for gpt-oss, deepseek_r1 for <think> tags. Empty: the JSON schema constrains the whole output."""
+    """vLLM reasoning parser: openai_gptoss for gpt-oss, deepseek_r1 for <think>. Empty: the schema constrains the whole output."""
     max_model_len: int = 16384
-    """Context length per request; prompts that do not fit are recorded as errors."""
+    """Context length; longer prompts become errors."""
     gpu_memory_utilization: float = 0.9
-    """Share of GPU memory for weights and KV cache, per worker; lower it on a Mac (e.g. 0.5)."""
+    """GPU memory share per worker; e.g. 0.5 on a Mac."""
     max_num_seqs: int | None = None
-    """Concurrent sequences per worker; vLLM default when not given."""
+    """Concurrent sequences per worker; vLLM default if unset."""
     max_tokens: int = 4096
-    """Output token cap per request, reasoning included; truncated outputs are recorded as errors."""
+    """Output token cap, reasoning included; truncation is an error."""
     tensor_parallel_size: int = 1
-    """GPUs per model replica; keep 1 when the model fits on one GPU."""
+    """GPUs per replica."""
     data_parallel: int = 1
-    """Model replicas, one worker process each; GPUs come from CUDA_VISIBLE_DEVICES (or 0..N-1) in groups of tensor_parallel_size."""
+    """Model replicas, one process each; GPUs from CUDA_VISIBLE_DEVICES (or 0..N-1)."""
     max_chars: int = 8000
-    """Longer texts go to the LLM in overlapping segments; spans from all segments are masked across the whole text."""
+    """Longer texts go to the LLM in overlapping segments."""
     chunk_size: int = 10000
     """Records per output part and per vLLM call."""
     overwrite: bool = False
-    """Discard the parts of an earlier run in the output directory and start over."""
+    """Delete earlier parts and start over."""
     masked_only: bool = False
     """Output only source_sha256 and masked_text."""
     tqdm_off: bool = False
-    """Print one line per chunk instead of a tqdm progress bar, e.g. when logging to a file."""
+    """One log line per chunk instead of a progress bar."""
 
 
-# Settings that change the content or boundaries of the parts; a resumed run must match them
+# Settings a resumed run must match
 RESUME_KEYS = (
     'input', 'mode', 'text_column', 'id_column', 'keep_columns', 'encoding', 'model', 'reasoning_effort',
     'chat_template_kwargs', 'reasoning_parser', 'max_model_len', 'max_tokens', 'max_chars', 'chunk_size', 'masked_only',
@@ -82,8 +82,7 @@ GPT_OSS_PARSER = 'openai_gptoss'
 
 
 def harmony_structural_tag(schema: dict) -> str:
-    # gpt-oss answers in Harmony channels. Mirrors what vLLM's chat server does with response_format (vllm/parser/harmony.py),
-    # which offline LLM.chat does not: free-form analysis first, then a final message constrained to the JSON schema
+    # Free analysis, then a schema-constrained final message; as vLLM's chat server does (vllm/parser/harmony.py), LLM.chat does not
     from xgrammar import StructuralTag
     from xgrammar.structural_tag import (
         AnyTextFormat, ConstStringFormat, JSONSchemaFormat, OptionalFormat, OrFormat, SequenceFormat, TagFormat,
@@ -100,13 +99,13 @@ def harmony_structural_tag(schema: dict) -> str:
 
 
 def harmony_final(output: str) -> str:
-    # Content of the last final-channel message in raw Harmony output (special tokens kept)
+    # Last final-channel message in raw Harmony output
     final = output.rpartition('<|channel|>final')[2].partition('<|message|>')[2]
     return final.split('<|end|>')[0].split('<|return|>')[0]
 
 
 class Extractor:
-    """One vLLM engine; turns LLM inputs into spans, or an error message, per input."""
+    """One vLLM engine; maps each input to spans or an error message."""
 
     def __init__(self, args: Args):
         from vllm import LLM, SamplingParams
@@ -144,12 +143,12 @@ class Extractor:
         reasoning = {'reasoning_effort': args.reasoning_effort} if args.reasoning_effort else {}
         self.template_kwargs = {**reasoning, **json.loads(args.chat_template_kwargs)}
 
-        # Prompts longer than the context fail the whole llm.chat call, so they are screened out beforehand
+        # One over-long prompt fails the whole llm.chat call; screen first
         self.tokenizer = self.llm.get_tokenizer()
         self.max_model_len = args.max_model_len
 
     def close(self) -> None:
-        # Stop the engine process explicitly; left to interpreter exit, vLLM reports it as an unexpected exit
+        # Explicit shutdown; otherwise vLLM reports an unexpected exit
         engine_core = getattr(getattr(self.llm, 'llm_engine', None), 'engine_core', None)
         if engine_core is not None:
             engine_core.shutdown()
@@ -158,13 +157,12 @@ class Extractor:
         return [{'role': 'system', 'content': self.sys_prompt}, {'role': 'user', 'content': cook_user_prompt(text)}]
 
     def prompt_tokens(self, text: str) -> int:
-        # Counted the way LLM.chat builds the prompt: template rendered to text, then tokenized without extra special tokens.
-        # The whole prompt, since text and template tokenized apart need not add up to it
+        # As LLM.chat does: render the whole template, tokenize without special tokens
         prompt = self.tokenizer.apply_chat_template(self.conversation(text), tokenize=False, add_generation_prompt=True, **self.template_kwargs)
         return len(self.tokenizer.encode(prompt, add_special_tokens=False))
 
     def answer(self, output: str) -> str:
-        # The JSON part of the output, without reasoning or end markers
+        # JSON answer without reasoning or end markers
         if self.harmony:
             return harmony_final(output)
         if self.reasoner:
@@ -186,7 +184,7 @@ class Extractor:
             for i, o in zip(todo, outputs):
                 c = o.outputs[0]
                 if c.finish_reason == 'length':
-                    # Either limit can end the output; the prompt length tells which
+                    # Either limit may apply; prompt length tells which
                     results[i] = (
                         f'TruncatedOutput: {len(c.token_ids)} output tokens after a {len(o.prompt_token_ids)}-token prompt'
                         f' (max_tokens {self.sampling.max_tokens}, max_model_len {self.max_model_len})'
@@ -201,7 +199,7 @@ class Extractor:
 
 def process_chunk(extract: Extractor, batch: pa.Table, args: Args, log: Callable[[str], None]) -> tuple[pa.Table, Tally]:
     prepared = [prepare(t, args.mode, args.max_chars) for t in batch['text'].to_pylist()]
-    # All segments of the chunk go to vLLM in one call, so its scheduler stays full
+    # One call per chunk keeps the scheduler full
     results = iter(extract([s for p in prepared for s in p.segments]))
     rows = []
     for p in prepared:
@@ -209,7 +207,7 @@ def process_chunk(extract: Extractor, batch: pa.Table, args: Args, log: Callable
         errors = [r for r in segment_results if isinstance(r, str)]
         row = finish(p, args.mode, None if errors else segment_results, errors[0] if errors else None)
         if row['error'] is not None:
-            # Hash prefix and type only: record_id may be an MRN, and messages may echo model output with PII
+            # No record_id or message: either may contain PII
             log(f'error {p.sha256[:12]}: {row["error"].split(":", 1)[0]}')
         rows.append(row)
     tally = Tally()
@@ -222,7 +220,7 @@ def part_path(out_dir: Path, k: int) -> Path:
 
 
 def write_part(table: pa.Table, out_dir: Path, k: int) -> None:
-    # Write then rename, so an interrupted run never leaves a partial part that a resume would skip
+    # Write then rename: no partial part for a resume to skip
     final = part_path(out_dir, k)
     tmp = final.with_suffix('.parquet.tmp')
     pq.write_table(table, tmp)
@@ -230,7 +228,7 @@ def write_part(table: pa.Table, out_dir: Path, k: int) -> None:
 
 
 def rechunk(batches: Iterator[pa.Table], size: int) -> Iterator[pa.Table]:
-    # Exactly `size` records per chunk (last one shorter) whatever the input's row groups, so part boundaries are stable
+    # Fixed-size chunks whatever the input row groups, so part boundaries are stable
     buffer, n = [], 0
     for b in batches:
         buffer.append(b)
@@ -245,7 +243,7 @@ def rechunk(batches: Iterator[pa.Table], size: int) -> Iterator[pa.Table]:
 
 
 def hf_cached(repo_id: str) -> bool:
-    # Same lookup order as huggingface_hub, without importing it before HF_HUB_OFFLINE is decided
+    # huggingface_hub's lookup order, without importing it yet
     cache = os.environ.get('HF_HUB_CACHE') or os.path.join(
         os.environ.get('HF_HOME') or os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 'huggingface'), 'hub',
     )
@@ -258,7 +256,7 @@ def check_model(model: str) -> None:
         return
     hub = os.environ.get('HF_HOME') or 'the Hugging Face default (~/.cache/huggingface)'
     if hf_cached(model):
-        # Use the cache as is: no update checks, and no hanging on machines without internet
+        # No update checks or hanging offline
         os.environ.setdefault('HF_HUB_OFFLINE', '1')
     elif os.environ.get('HF_HUB_OFFLINE', '').lower() in ('1', 'true', 'yes', 'on'):
         raise SystemExit(f'{model} is not in the Hugging Face cache under {hub} and HF_HUB_OFFLINE is set; download it first or pass a local path')
@@ -272,7 +270,7 @@ def open_output(args: Args) -> Path:
     settings = {k: v if isinstance(v, (int, float, bool, type(None))) else str(v) for k, v in asdict(args).items() if k in RESUME_KEYS}
     settings['input'] = str(args.input.resolve())
     if args.overwrite and out_dir.exists():
-        # Only files this script writes, so a mistyped --output never wipes anything else
+        # Only our own files, in case --output is mistyped
         for f in [*out_dir.glob('part-*.parquet'), *out_dir.glob('*.tmp'), manifest_path]:
             f.unlink(missing_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -290,7 +288,7 @@ def open_output(args: Args) -> Path:
 
 
 def feed(chunks: Iterator[tuple[int, pa.Table]], tasks, results, n_workers: int, stopping: threading.Event) -> None:
-    # Workers take the next chunk when free; the bounded queue keeps input reading just ahead of them
+    # Bounded queue: reading stays just ahead of the workers
     def put(item) -> bool:
         while not stopping.is_set():
             try:
@@ -305,7 +303,7 @@ def feed(chunks: Iterator[tuple[int, pa.Table]], tasks, results, n_workers: int,
             if not put(item):
                 return
     except Exception as e:
-        # Otherwise the workers would wait for tasks forever and the run would never end
+        # Otherwise the workers wait forever
         results.put(('input_error', None, describe_error(e)))
         return
     for _ in range(n_workers):
@@ -313,7 +311,7 @@ def feed(chunks: Iterator[tuple[int, pa.Table]], tasks, results, n_workers: int,
 
 
 def worker(rank: int, gpus: str, args: Args, out_dir: Path, tasks, results) -> None:
-    # Own process group, so the parent can stop this worker together with vLLM's engine processes
+    # Own process group, so the parent can stop it with vLLM's engine processes
     os.setpgrp()
     os.environ['CUDA_VISIBLE_DEVICES'] = gpus  # before vllm is imported
     try:
@@ -346,7 +344,7 @@ def stop_workers(procs: list) -> None:
             return
 
 
-# Guarded because data-parallel workers are spawned processes that import this file
+# Guarded: spawned workers import this file
 if __name__ == '__main__':
     args = tyro.cli(Args)
     if not args.model:
@@ -356,7 +354,7 @@ if __name__ == '__main__':
     except json.JSONDecodeError as e:
         raise SystemExit(f'--chat-template-kwargs is not valid JSON: {e}')
     try:
-        split_text('x' * (args.max_chars + 1), args.max_chars)  # fail now rather than on every long record
+        split_text('x' * (args.max_chars + 1), args.max_chars)  # fail fast
     except ValueError as e:
         raise SystemExit(f'--max-chars: {e}')
     n_gpus = args.data_parallel * args.tensor_parallel_size
@@ -365,7 +363,7 @@ if __name__ == '__main__':
     if args.data_parallel > 1 and len(gpu_ids) < n_gpus:
         raise SystemExit(f'{args.data_parallel} replicas × {args.tensor_parallel_size} GPUs need {n_gpus} GPUs; CUDA_VISIBLE_DEVICES lists {len(gpu_ids)}')
     try:
-        # Read the first record now, so a mistyped column or a wrong encoding stops the run before the model loads
+        # Catch bad columns or encoding before loading the model
         next(iter_batches(args.input, args.text_column, args.id_column, args.keep_columns, args.encoding, 1), None)
     except Exception as e:
         raise SystemExit(f'cannot read {args.input}: {describe_error(e)}')
@@ -378,7 +376,7 @@ if __name__ == '__main__':
     print(f'mode    {args.mode} · {args.model}' + (f' · {args.reasoning_parser}' if args.reasoning_parser else ''))
     print(f'replicas {args.data_parallel} × {args.tensor_parallel_size} GPU · chunk {args.chunk_size:,}', flush=True)
 
-    # Parts from earlier runs, counted up front rather than by the feeder thread as it skips them
+    # Parts from earlier runs
     finished = {int(p.stem.removeprefix('part-')): pq.read_metadata(p).num_rows for p in out_dir.glob('part-*.parquet')}
     n_resumed = sum(finished.values())
     tally = Tally()
@@ -399,7 +397,7 @@ if __name__ == '__main__':
     def interrupt(signum, frame):
         raise KeyboardInterrupt
 
-    # kill, job schedulers and closed terminals stop the run like Ctrl-C, so workers and GPUs are always released
+    # kill, schedulers and closed terminals act like Ctrl-C, so GPUs are released
     signal.signal(signal.SIGTERM, interrupt)
     signal.signal(signal.SIGHUP, interrupt)
 

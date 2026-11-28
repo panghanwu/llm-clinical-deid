@@ -10,7 +10,7 @@ from records import iter_batches
 
 
 def hash_text(text: str | None) -> str:
-    # Hash definition: strip -> UTF-8 -> SHA-256 hexdigest; no other normalization
+    # strip -> UTF-8 -> SHA-256; no other normalization
     return hashlib.sha256((text or '').strip().encode('utf-8')).hexdigest()
 
 
@@ -28,7 +28,7 @@ class Args:
     batch_size: int = 1024
 
 
-# Guarded because run.py imports hash_text from this module
+# Guarded: pipeline.py imports hash_text
 if __name__ == '__main__':
     args = tyro.cli(Args)
     schema = pa.schema([('record_id', pa.string()), ('source_sha256', pa.string())])

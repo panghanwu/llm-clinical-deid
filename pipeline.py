@@ -8,23 +8,27 @@ import pyarrow as pa
 from deid import Span, apply_rules, masked_ratio, prefilter, span_pattern, split_text
 from hashing import hash_text
 
-# Shared by run.py (LiteLLM) and run_vllm.py (in-process vLLM): everything except how the LLM is called
+# Shared by run.py and run_vllm.py: everything but the LLM call
 
 Mode = Literal['premask', 'union', 'template', 'llm']
 
+def described(name: str, type_: pa.DataType, description: str) -> pa.Field:
+    # Field metadata in the output; read with pq.read_schema(path)
+    return pa.field(name, type_, metadata={'description': description})
+
 SPANS = pa.list_(pa.struct([('text', pa.string()), ('category', pa.string())]))
 FULL_SCHEMA = pa.schema([
-    ('source_sha256', pa.string()),
-    ('masked_text', pa.string()),
-    ('masked_ratio', pa.float64()),  # share of source characters masked; outliers hint at broken output
-    ('record_id', pa.string()),
-    ('mode', pa.string()),
-    ('model', pa.string()),
-    ('template_spans', SPANS),
-    ('llm_spans', SPANS),
-    ('unmatched_spans', SPANS),  # LLM spans not found verbatim in its input, hence left unmasked
-    ('elapsed_s', pa.float64()),  # null in run_vllm.py, which processes whole chunks at once
-    ('error', pa.string()),  # null on success
+    described('source_sha256', pa.string(), 'SHA-256 of the stripped source text (hashing.hash_text)'),
+    described('masked_text', pa.string(), 'De-identified text; null on error'),
+    described('masked_ratio', pa.float64(), 'Share of source characters masked; outliers suggest broken output; null on error'),
+    described('record_id', pa.string(), '--id-column value, .txt path, or row index'),
+    described('mode', pa.string(), 'premask, union, template, or llm'),
+    described('model', pa.string(), 'LLM model; null in template mode'),
+    described('template_spans', SPANS, 'Template rule spans (text, category); raw values'),
+    described('llm_spans', SPANS, 'LLM spans (text, category); raw values'),
+    described('unmatched_spans', SPANS, 'LLM spans not found in the text, left unmasked; review these'),
+    described('elapsed_s', pa.float64(), 'Seconds per record; null in run_vllm.py'),
+    described('error', pa.string(), 'Error type and message; null on success'),
 ])
 MASKED_ONLY_SCHEMA = pa.schema([FULL_SCHEMA.field('source_sha256'), FULL_SCHEMA.field('masked_text')])
 
@@ -37,9 +41,9 @@ def describe_error(e: Exception) -> str:
 class Prepared:
     text: str
     sha256: str
-    base: str = ''  # what the LLM reads: template-masked text for premask, raw text otherwise
+    base: str = ''  # LLM input: template-masked in premask, raw otherwise
     template_spans: list[Span] | None = None
-    segments: list[str] = field(default_factory=list)  # LLM inputs; empty when there is nothing for the LLM to read
+    segments: list[str] = field(default_factory=list)  # LLM inputs; empty if none
     error: str | None = None
 
 
@@ -57,7 +61,7 @@ def prepare(text: str, mode: Mode, max_chars: int) -> Prepared:
 
 
 def merge_segments(segment_spans: list[list[Span]]) -> list[Span]:
-    # The first category found for a span text wins, across and within segments
+    # First category wins per span text
     spans = {}
     for segment in segment_spans:
         for s in segment:
@@ -66,7 +70,7 @@ def merge_segments(segment_spans: list[list[Span]]) -> list[Span]:
 
 
 def finish(p: Prepared, mode: Mode, segment_spans: list[list[Span]] | None = None, error: str | None = None) -> dict:
-    # segment_spans: LLM spans for each of p.segments; None in template mode or when the LLM call failed (with error)
+    # segment_spans: LLM spans per segment; None in template mode or on error
     row = {
         'source_sha256': p.sha256, 'masked_text': None, 'masked_ratio': None,
         'template_spans': None, 'llm_spans': None, 'unmatched_spans': None, 'error': p.error or error,
@@ -92,7 +96,7 @@ def finish(p: Prepared, mode: Mode, segment_spans: list[list[Span]] | None = Non
 
 
 def to_table(rows: list[dict], batch: pa.Table, mode: str, model: str | None, keep_columns: tuple[str, ...], masked_only: bool) -> pa.Table:
-    # batch is the iter_batches table the rows came from, in the same order
+    # rows are in batch order
     for row, rid in zip(rows, batch['record_id'].to_pylist()):
         row.update(record_id=rid, mode=mode, model=model)
     if masked_only:
@@ -120,7 +124,7 @@ class Tally:
         self.errors.update(other.errors)
 
     def progress(self, total: int, done_before: int = 0) -> str:
-        # done_before: records finished by earlier runs (run_vllm.py resume); errors and unmatched count this run only
+        # done_before: records from earlier runs; counts cover this run only
         return f'processed {done_before + self.n:,}/{total:,} (errors {self.errors.total()}, unmatched {self.unmatched})'
 
     def summary(self) -> str:

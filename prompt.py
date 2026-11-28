@@ -32,8 +32,8 @@ Reply with a JSON object that follows this schema:
 
 def cook_system_prompt(output_model) -> str:
     pii = '\n'.join(f'- {c["key"]}: {c["description"]}' for c in CATEGORIES)
-    # Shown in the prompt because structured output only constrains decoding; the model never sees the schema otherwise.
-    # No code fence, so the model is not led to open its reply with one
+    # Structured output only constrains decoding, so the model needs the schema here
+    # No code fence, so the reply doesn't open with one
     schema = json.dumps(output_model.model_json_schema(), ensure_ascii=False, indent=2)
     return PROMPT.format(categories=pii, schema=schema)
 
@@ -49,13 +49,13 @@ def cook_pii_model():
         category: Category = Field(description='The PII category this text belongs to, one of those listed under "Categories".')
         # basis: str | None = Field(description=...)
 
-    # Object root, required by OpenAI-style json_schema response_format
+    # Object root, required by json_schema response_format
     class Output(BaseModel):
         spans: list[PII] = Field(description='All PII spans found in the input notes; empty if none.')
 
     return Output
 
 def parse_spans(content: str, output_model) -> list[Span]:
-    # Validates the model's JSON answer against cook_pii_model(); raises on malformed or off-schema output
+    # Raises on malformed or off-schema output
     output = output_model.model_validate_json(content)
     return [Span(p.text, p.category) for p in output.spans]
