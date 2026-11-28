@@ -3,6 +3,7 @@ import multiprocessing as mp
 import os
 import queue
 import signal
+import sys
 import threading
 import time
 from dataclasses import asdict, dataclass
@@ -330,6 +331,13 @@ def worker(rank: int, gpus: str, args: Args, out_dir: Path, tasks, results) -> N
     results.put(('exit', rank, None))
 
 
+def highlight(text: str) -> str:
+    # Bold cyan on a terminal; plain when piped (e.g. to tee) or with NO_COLOR
+    if sys.stdout.isatty() and not os.environ.get('NO_COLOR'):
+        return f'\033[1;36m{text}\033[0m'
+    return text
+
+
 def stop_workers(procs: list) -> None:
     for sig, wait in ((signal.SIGTERM, 30), (signal.SIGKILL, 10)):
         for p in procs:
@@ -406,6 +414,8 @@ if __name__ == '__main__':
     procs = []
     stopping = threading.Event()  # tells the feeder thread to give up
     status = 0
+    workers = f' on {args.data_parallel} workers' if args.data_parallel > 1 else ''
+    log(highlight(f'loading model{workers} (may take several minutes)...'))
     try:
         if args.data_parallel == 1:
             # In this process, so a debugger can step through it
